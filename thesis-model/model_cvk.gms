@@ -9,7 +9,7 @@ $if not set ndec $set ndec 3
 *** SETS
 Sets    t 'time' /1*100/,
         d 'deciles' /d1*d%ndec%/,  #change number of sets to 10 deciles later
-        f 'economic flow' /emi, cdr, gov/; #emission reduction/carbon tax, carbon removal, governmental redistribution (set added -> correct?)
+        f 'economic flow' /emi, cdr, gov/; #emission reduction/carbon tax, carbon removal, governmental redistribution
 
 ** last period (used for the terminal condition on capital)
 Set tlast(t) 'last period';
@@ -40,15 +40,16 @@ Parameters
         year(t) 'calendar year',
         L(t) 'labour = population index, 1 in the first period (exogenous)',
         dec_share(d) 'share of decile d in baseline income and in investment',
+        cap_share(d) 'share of decile d in total capital stock (input data)',
+        lab_share(d) 'share of decile d in total labour, i.e. in wage income (calibrated below)',
         sigma(t) 'carbon intensity of economy in tCO2/$',       #for every dollar of GDP, sigma tCO2 are emitted
         y0(t,d) 'initial income of decile d in year t in billion $',
         eta(f) 'distribution elasticity of flow f',  #how unequally flows are distributed across deciles
-        #w(t,d,*)'share of * accruing to decile d',
         w(t,d,f) 'share of economic flow f accruing to decile d',
         ets(t) 'cap on total emissions in GtCO2';            
 
 ** define parameters
-year(t) = t0 + t.val;  #year 2026-2125
+year(t) = t0 + t.val;  #year 2026-2125 ???
 sigma(t) = 4 * 1e-4;
 ets(t) = 1e5;
 
@@ -62,16 +63,35 @@ dec_share('d3') = 0.60;
 $else
 $error Add the income shares of the deciles to the dec_share block for this value of ndec
 $endif
-y0(t,d) = dec_share(d) * 100 * 1e3; #100 trillion $ GDP (100 bln * 1e3 = 100 trillion $), split by decile. Now only used for calibration and for the shares w
+
+* capital ownership of the households: share of the capital stock owned by decile d, must sum to 1.
+* In the reference model this is data (decile share of capital income). For now it is set equal to the income share (neutral);
+* replace the numbers below with real data later (e.g. capital more concentrated at the top than income).
+$ifthen %ndec%==1
+cap_share('d1') = 1;
+$elseif %ndec%==3
+cap_share(d) = dec_share(d);
+$else
+$error Add the capital ownership shares of the deciles to the cap_share block for this value of ndec
+$endif
+y0(t,d) = dec_share(d) * 100 * 1e3; # 100 trillion $ GDP (100 bln * 1e3 = 100 trillion $), split by decile. Now only used for calibration and for the shares w
 
 ** labour: exogenous population path, an index that is 1 in the first period and grows by pop_growth per year.
 ** Kept on its own line so that it can later be replaced by an endogenous labour variable.
-L(t) = (1 + pop_growth)**(t.val - 1);
+L(t) = (1 + pop_growth)**(t.val - 1);   #L=1 in first period (L is whole workforce, not one person as unit -> WAGE is per workforce)
 
 ** calibration of production: A and initial capital K0
 ** K0 follows from the capital-output ratio; A is chosen so that output in period 1 equals the old exogenous income (100 trillion $)
 K0 = k_y0 * sum(d, y0('1',d));
 A  = sum(d, y0('1',d)) / (K0**alpha * L('1')**(1 - alpha));
+
+** factor ownership: who supplies the labour and who owns the capital
+** The labour share of each decile is what is left once its capital ownership is taken into account, such that
+** alpha * cap_share(d) + (1 - alpha) * lab_share(d) = dec_share(d). Then wage income plus capital income of decile d
+** add up to exactly dec_share(d) times output, as in the old model (see eq_decile_income).
+abort$(abs(sum(d, cap_share(d)) - 1) > 1e-9) "cap_share must sum to 1";
+lab_share(d) = (dec_share(d) - alpha * cap_share(d)) / (1 - alpha);
+abort$(smin(d, lab_share(d)) < 0) "cap_share is too large for some decile: its labour share would be negative";
 
 ** terminal condition on capital (equations eq_k_floor and eq_terminal below). A finite horizon tempts the agent to eat up the
 ** capital stock in the last decades (capital has no value after period T). So capital must stay at least k_term * output,
@@ -103,6 +123,9 @@ Variables
         E(t) 'total net emissions in GtCO2',
         
         Y_PROD(t) 'gross output from Cobb-Douglas production in bln$, before climate policy',
+        PASSTHROUGH(t) 'share of gross output left for wages and capital after the carbon cost (1 = no carbon cost)',     
+        WAGE(t) 'wage per unit of labour in bln$',
+        RK(t) 'return on capital per bln$ of capital (rental rate)',     
         Y(t,d) 'final income of decile d in bln$ (share of gross output plus policy terms)',
         C(t,d) 'consumption of decile d in bln$ (income minus its share of investment)',      #only consumption enters welfare
         G(t) 'governmental fiscal balance in bln$',
@@ -122,7 +145,10 @@ K.l(t) = K0;
 I.l(t) = delta * K0;
 Y_PROD.l(t) = sum(d, y0('1',d));
 GDP.l(t) = sum(d, y0('1',d));
-E_CDR.lo(t) = 0;        
+PASSTHROUGH.l(t) = 1;       #no carbon cost as a first guess
+WAGE.l(t) = (1 - alpha) * sum(d, y0('1',d)) / L('1');
+RK.l(t) = alpha * sum(d, y0('1',d)) / K0;
+E_CDR.lo(t) = 0;
 E_CDR.up(t) = 10; #in GtCO2
 E_RES.lo(t) = 0;        
 MIU.lo(t) = 0;
@@ -134,6 +160,9 @@ Equations
         eq_terminal 'terminal condition on capital',
         eq_k_floor 'minimum capital-output ratio in every period',
         eq_production 'Cobb-Douglas production',
+        eq_passthrough 'share of output left after the carbon cost',
+        eq_wage 'wage = marginal product of labour',
+        eq_return_capital 'return on capital = marginal product of capital',
         eq_decile_income 'decile income',
         eq_consumption 'decile consumption',
         eq_gov_balance 'governmental balance',
@@ -165,9 +194,21 @@ eq_terminal..           sum(tlast, (1 - delta) * K(tlast) + I(tlast)) =G= k_term
 ** production (new): gross output from capital and labour
 eq_production(t)..      Y_PROD(t) =E= A * K(t)**alpha * L(t)**(1 - alpha);
 
-** decile income: the original equation, only the exogenous starting income y0 is replaced by the decile's share of produced output
-eq_decile_income(t,d).. Y(t,d) =E= dec_share(d) * Y_PROD(t)                                     #share of output (replaces exogenous starting income y0)
-                                   - (P_EMI(t) * E_RES(t) + COST_EMI(t)) * w(t,d,'emi')         #firms pass carbon costs to households
+** FIRM: wage and return on capital
+** Firms pay labour and capital their marginal products. The carbon cost (abatement cost plus the carbon payments on residual
+** emissions) is paid out of output first, so only the share PASSTHROUGH of output is left for wages and capital.
+** Zero profit: WAGE * L + RK * K = PASSTHROUGH * Y_PROD = Y_PROD - carbon cost (checked in the report at the end).
+eq_passthrough(t)..     PASSTHROUGH(t) =E= 1 - (P_EMI(t) * E_RES(t) + COST_EMI(t)) / Y_PROD(t);
+eq_wage(t)..            WAGE(t) =E= (1 - alpha) * Y_PROD(t) * PASSTHROUGH(t) / L(t);        #marginal product of labour, times pass-through
+eq_return_capital(t)..  RK(t)   =E= alpha * Y_PROD(t) * PASSTHROUGH(t) / K(t);              #marginal product of capital, times pass-through
+
+
+* DECILE INCOME: decile income = wage income + capital income (+ the same CDR and government terms as before).
+* The factor incomes are paid after the carbon cost, so decile d already carries dec_share(d) of it. The last correction term
+* gives decile d exactly w(t,d,'emi') of the carbon cost (regressive), as before (it sums to zero over deciles: both shares sum to 1).
+eq_decile_income(t,d).. Y(t,d) =E= WAGE(t) * L(t) * lab_share(d)                                #wage income: wage x labour of decile d
+                                   + RK(t) * cap_share(d) * K(t)                                #capital income: return x capital owned by decile d
+                                   - (P_EMI(t) * E_RES(t) + COST_EMI(t)) * (w(t,d,'emi') - dec_share(d))        #correction: carbon cost incidence differs from income share
                                    + (P_CDR(t) * E_CDR(t) - COST_CDR(t)) * w(t,d,'cdr')         #CDR profits are distributed to households
                                    + G(t) * w(t,d,'gov');                                       #government transfer
 
@@ -220,6 +261,12 @@ rep(t,'sav_rate') = I.l(t) / GDP.l(t);
 rep(t,'C_total')  = sum(d, C.l(t,d));
 rep(t,'K/Y')      = K.l(t) / GDP.l(t);
 rep(t,'MIU')      = MIU.l(t);
+rep(t,'WAGE')        = WAGE.l(t);        #new (step 1)
+rep(t,'RK')          = RK.l(t);
+rep(t,'PASSTHROUGH') = PASSTHROUGH.l(t);
+* checks (new, step 1): both should be zero (up to solver tolerance) in every period
+rep(t,'profit')    = Y_PROD.l(t) - WAGE.l(t) * L(t) - RK.l(t) * K.l(t) - (P_EMI.l(t) * E_RES.l(t) + COST_EMI.l(t));      #zero-profit condition of the firm
+rep(t,'gdp_check') = GDP.l(t) - (Y_PROD.l(t) - (P_EMI.l(t) * E_RES.l(t) + COST_EMI.l(t)) + (P_CDR.l(t) * E_CDR.l(t) - COST_CDR.l(t)) + G.l(t));       #sum of decile incomes = output - carbon cost + CDR profit + transfer
 display rep;
 
 Parameter rep_c(t,d) 'consumption by decile in bln$';
