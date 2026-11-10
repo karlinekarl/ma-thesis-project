@@ -17,7 +17,8 @@ $if not set recycle $set recycle existing
 *** SAVINGS (step 3)
 * Who decides how much is saved? Call GAMS with --savings=<option>:
 *   planner (default): one planner chooses total savings S (as before); every decile pays its capital share of it
-*   euler:             (not yet implemented, comes in step 3b) every decile chooses its own savings from the Euler equation
+*   euler:             every decile chooses its own savings S_DEC from the Euler equation (given the after-tax return on capital);
+*                      in the last euler_end years the savings are set to keep capital growing with the population
 $if not set savings $set savings planner
 
 *** SETS
@@ -50,7 +51,10 @@ Scalars alpha 'capital share in Cobb-Douglas production' /0.3/,
         K0    'initial capital stock in bln$ (calibrated below)',
         k_term 'minimum capital-output ratio K/Y in every period and after the last period' /2.75/,
         tau_k0 'capital tax rate on the return net of depreciation (input, fixed for now; 0 = no capital tax)' /0/,
-        sw_planner 'switch set below from --savings: 1 = planner chooses savings, 0 = households choose (step 3b)';
+        sw_planner 'switch set below from --savings: 1 = planner chooses savings, 0 = households choose',
+        sw_euler   'switch set below from --savings: 1 = households choose savings with the Euler equation, 0 = planner',
+        time_pref_hh 'pure rate of time preference of the households (used in the Euler equation)',
+        euler_end 'number of years at the end of the horizon in which savings are not chosen but set to keep capital growing with population' /25/;
 
 Parameters
         year(t) 'calendar year',
@@ -154,9 +158,16 @@ $endif
 * savings switch (see top of the file)
 $ifthen "%savings%"=="planner"
 sw_planner = 1;
+sw_euler   = 0;
+$elseif "%savings%"=="euler"
+sw_planner = 0;
+sw_euler   = 1;
 $else
-$error Unknown value for --savings. Use planner (euler comes in step 3b).
+$error Unknown value for --savings. Use planner or euler.
 $endif
+
+* households are as patient as the planner (same rate as in the welfare function); can be set to a different value later
+time_pref_hh = time_pref;
 
 ***VARIABLES
 Variables
@@ -207,6 +218,9 @@ K.l(t) = K0;
 S.l(t) = delta * K0;
 K_DEC.l(t,d) = cap_share(d) * K0;
 S_DEC.l(t,d) = delta * cap_share(d) * K0;
+* the Euler equation contains log(C): start from sensible incomes and consumption (only in euler mode, so planner mode is unchanged)
+Y.l(t,d)$(sw_euler) = y0('1',d);
+C.l(t,d)$(sw_euler) = y0('1',d) - delta * cap_share(d) * K0;
 Y_PROD.l(t) = sum(d, y0('1',d));
 GDP.l(t) = sum(d, y0('1',d));
 PASSTHROUGH.l(t) = 1;       #no carbon cost as a first guess
@@ -225,6 +239,8 @@ Equations
         eq_k_pool 'total capital = sum of the capital of the deciles',
         eq_s_pool 'total savings = sum of the savings of the deciles',
         eq_s_split 'planner mode: savings of decile d = capital share of d times total savings',
+        eq_euler 'euler mode: Euler equation of decile d (consumption growth follows the after-tax return on capital)',
+        eq_s_pin 'euler mode: savings of decile d in the last years of the horizon',
         eq_invest_cap 'investment cannot exceed output',
         eq_terminal 'terminal condition on capital',
         eq_k_floor 'minimum capital-output ratio in every period',
@@ -262,17 +278,32 @@ eq_s_pool(t)..          S(t) =E= sum(d, S_DEC(t,d));
 * With cap_share = dec_share (the default) this is the same split as before (dec_share * I).
 eq_s_split(t,d)$(sw_planner).. S_DEC(t,d) =E= cap_share(d) * S(t);
 
+* euler mode (--savings=euler): every decile chooses its own savings S_DEC. A household that saves one unit in t gets back, in t+1, the
+* undepreciated unit plus the return on capital after tax: R(t+1) = 1 - delta + (1 - TAU_K) * RK + TAU_K * delta (the capital tax is
+* paid on the return net of depreciation, as in eq_decile_income). It saves until giving up one unit of consumption today is worth exactly
+* what R(t+1) units of consumption tomorrow are worth, discounted at time_pref_hh. For utility C^(1-ineq_aversion)/(1-ineq_aversion)
+* (as in eq_welfare) this gives, in logs: log C(t+1) - log C(t) = (log R(t+1) - log(1 + time_pref_hh)) / ineq_aversion.
+* The household takes prices, taxes and transfers as given. Consumption C is the total of the decile (not per person), as in eq_welfare.
+* The equation links t to t+1, so it is imposed up to the period euler_end years before the end; after that eq_s_pin applies.
+eq_euler(t,d)$(sw_euler and ord(t) <= card(t) - euler_end)..
+        log(C(t+1,d)) - log(C(t,d)) =E= (log(1 - delta + (1 - TAU_K(t+1)) * RK(t+1) + TAU_K(t+1) * delta) - log(1 + time_pref_hh)) / ineq_aversion;
+
+* in the last euler_end years (no future to plan for) every decile saves just enough to keep its capital growing with the population
+* (K_DEC(t+1) = (1 + pop_growth) * K_DEC(t), i.e. savings = (delta + pop_growth) * capital). Same idea as in the reference model,
+* where the saving rate is pinned to a long-run rate in the last 25 years. Replaces eq_k_floor and eq_terminal of the planner.
+eq_s_pin(t,d)$(sw_euler and ord(t) > card(t) - euler_end).. S_DEC(t,d) =E= (delta + pop_growth) * K_DEC(t,d);
+
 * OLD (step 3): investment I
 *eq_invest_cap(t)..      I(t) =L= GDP(t);        #0 <= I <= Y
-eq_invest_cap(t)..      S(t) =L= GDP(t);        #0 <= S <= Y
+eq_invest_cap(t)$(sw_planner)..      S(t) =L= GDP(t);        #0 <= S <= Y (in euler mode C > 0 does this for every decile)
 
 * capital floor in every period (see terminal condition remarks above): prevents running capital down towards the end
-eq_k_floor(t)..         K(t) =G= k_term * Y_PROD(t);      #gross output, not GDP: otherwise the agent could lower the floor by spending more on abatement
+eq_k_floor(t)$(sw_planner)..         K(t) =G= k_term * Y_PROD(t);      #gross output, not GDP: otherwise the agent could lower the floor by spending more on abatement
 
 * terminal condition: the stock left after the last period, K(T+1) = (1-delta)*K(T) + S(T), must be at least k_term * Y_PROD(T)
 * OLD (step 3): with investment I
 *eq_terminal..           sum(tlast, (1 - delta) * K(tlast) + I(tlast)) =G= k_term * sum(tlast, Y_PROD(tlast));
-eq_terminal..           sum(tlast, (1 - delta) * K(tlast) + S(tlast)) =G= k_term * sum(tlast, Y_PROD(tlast));
+eq_terminal$(sw_planner)..           sum(tlast, (1 - delta) * K(tlast) + S(tlast)) =G= k_term * sum(tlast, Y_PROD(tlast));
 
 ** production (new): gross output from capital and labour
 eq_production(t)..      Y_PROD(t) =E= A * K(t)**alpha * L(t)**(1 - alpha);
@@ -394,7 +425,16 @@ Parameter rep_dec(t,d,*) 'capital, savings and saving rate by decile (money in b
 rep_dec(t,d,'K_DEC')    = K_DEC.l(t,d);
 rep_dec(t,d,'S_DEC')    = S_DEC.l(t,d);
 rep_dec(t,d,'sav_rate') = S_DEC.l(t,d) / Y.l(t,d);
+* residual of the Euler equation (zero where the equation is imposed, i.e. in euler mode up to euler_end years before the end)
+rep_dec(t,d,'euler_resid')$(sw_euler and ord(t) <= card(t) - euler_end)
+        = log(C.l(t+1,d)) - log(C.l(t,d))
+          - (log(1 - delta + (1 - TAU_K.l(t+1)) * RK.l(t+1) + TAU_K.l(t+1) * delta) - log(1 + time_pref_hh)) / ineq_aversion;
 display rep_dec;
+
+* saving rate of an economy on a balanced growth path (capital grows with population, no taxes, no carbon cost), for comparison with sav_rate
+Scalar sav_rate_ss 'saving rate of the balanced growth path (reference value)';
+sav_rate_ss = (delta + pop_growth) * alpha / (delta + ineq_aversion * pop_growth + time_pref_hh);
+display sav_rate_ss;
 
 Parameter rep_c(t,d) 'consumption by decile in bln$';
 rep_c(t,d) = C.l(t,d);
