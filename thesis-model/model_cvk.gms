@@ -6,13 +6,19 @@ $eolCom #
 * For more deciles later: raise ndec and add the income shares of the extra deciles in the dec_share block below.
 $if not set ndec $set ndec 3
 
-*** RECYCLING OF CARBON REVENUE (compile-time switch, new in step 2)
+*** RECYCLING OF CARBON REVENUE
 * Who receives the carbon revenue P_EMI * E_RES? Call GAMS with --recycle=<option>:
 *   existing (default): in the shares of the existing government transfers h0 (the same shares as all other transfers)
 *   equal:              an equal amount to every decile (1 / number of deciles)
 *   income:             in proportion to income (dec_share)
 * All other government revenue (taxes, minus CDR payments and non-cash spending) always follows the existing transfer shares h0.
 $if not set recycle $set recycle existing
+
+*** SAVINGS (step 3)
+* Who decides how much is saved? Call GAMS with --savings=<option>:
+*   planner (default): one planner chooses total savings S (as before); every decile pays its capital share of it
+*   euler:             (not yet implemented, comes in step 3b) every decile chooses its own savings from the Euler equation
+$if not set savings $set savings planner
 
 *** SETS
 Sets    t 'time' /1*100/,
@@ -43,19 +49,20 @@ Scalars alpha 'capital share in Cobb-Douglas production' /0.3/,
         A     'total factor productivity (calibrated below)',
         K0    'initial capital stock in bln$ (calibrated below)',
         k_term 'minimum capital-output ratio K/Y in every period and after the last period' /2.75/,
-        tau_k0 'capital tax rate on the return net of depreciation (input, fixed for now; 0 = no capital tax)' /0/;      #new (step 2)
+        tau_k0 'capital tax rate on the return net of depreciation (input, fixed for now; 0 = no capital tax)' /0/,
+        sw_planner 'switch set below from --savings: 1 = planner chooses savings, 0 = households choose (step 3b)';
 
 Parameters
         year(t) 'calendar year',
         L(t) 'labour = population index, 1 in the first period (exogenous)',
         dec_share(d) 'share of decile d in baseline income and in investment',
-        cap_share(d) 'share of decile d in total capital stock (input data)',
+        cap_share(d) 'share of decile d in total capital stock in the first period (input data); later the stocks K_DEC evolve on their own',
         lab_share(d) 'share of decile d in total labour, i.e. in wage income (calibrated below)',
         sigma(t) 'carbon intensity of economy in tCO2/$',       #for every dollar of GDP, sigma tCO2 are emitted
         y0(t,d) 'initial income of decile d in year t in billion $',
         eta(f) 'distribution elasticity of flow f',  #how unequally flows are distributed across deciles
         w(t,d,f) 'share of economic flow f accruing to decile d',
-        tau_l0(d) 'labour tax rate of decile d (input, fixed for now; 0 = no labour tax)',      #new (step 2)
+        tau_l0(d) 'labour tax rate of decile d (input, fixed for now; 0 = no labour tax)',      
         g_noncash(t) 'non-cash government spending (public services) in bln$, predetermined path (0 for now)',
         h0(d) 'shares of decile d in the existing government transfers (input data)',
         h_carbon(d) 'shares of decile d in the carbon revenue, set by the switch recycle',
@@ -123,7 +130,7 @@ w(t,d,'gov') = y0(t,d)**eta('gov') / sum(dd,(y0(t,dd)**eta('gov')));
 
 $if set neutral_cdr w(t,d,'cdr') = y0(t,d) / sum(dd,y0(t,dd)); w(t,d,'emi') = y0(t,d) / sum(dd, y0(t,dd)); #sets distribution of CDR revenues and abatement costs to be proportional to income (neutral distribution)
 
-** government (new, step 2): taxes, non-cash spending and payout shares
+** government: taxes, non-cash spending and payout shares
 * Taxes start at zero, so the model behaves as before. Later the capital tax can be chosen by the government.
 tau_l0(d) = 0;
 g_noncash(t) = 0;       #with 0, all revenue is paid out as cash transfers
@@ -144,6 +151,13 @@ $else
 $error Unknown value for --recycle. Use existing, equal or income.
 $endif
 
+* savings switch (see top of the file)
+$ifthen "%savings%"=="planner"
+sw_planner = 1;
+$else
+$error Unknown value for --savings. Use planner (euler comes in step 3b).
+$endif
+
 ***VARIABLES
 Variables
         MC_EMI(t) 'marginal costs of abatement',
@@ -161,14 +175,18 @@ Variables
         WAGE(t) 'wage per unit of labour in bln$',
         RK(t) 'return on capital per bln$ of capital (rental rate)',     
         Y(t,d) 'final income of decile d in bln$ (share of gross output plus policy terms)',
-        C(t,d) 'consumption of decile d in bln$ (income minus its share of investment)',      #only consumption enters welfare
-        G(t) 'governmental fiscal balance in bln$',     #since step 2: cash transfers = tax revenue + carbon revenue - CDR payments - non-cash spending
-        TAU_K(t) 'capital tax rate',        #new (step 2): fixed to tau_k0 for now
-        TAU_L(t,d) 'labour tax rate of decile d',       #new (step 2): fixed to tau_l0(d) for now
-        TAX_REV(t) 'revenue from capital and labour taxes in bln$',     #new (step 2)
+        C(t,d) 'consumption of decile d in bln$ (income minus its savings)',      #only consumption enters welfare
+        G(t) 'governmental fiscal balance in bln$',     #cash transfers = tax revenue + carbon revenue - CDR payments - non-cash spending
+        TAU_K(t) 'capital tax rate',        #fixed to tau_k0 for now
+        TAU_L(t,d) 'labour tax rate of decile d',       #fixed to tau_l0(d) for now
+        TAX_REV(t) 'revenue from capital and labour taxes in bln$',
         GDP(t) 'total income of economy in bln$ = sum of decile incomes',       # 100 trillion $
-        K(t) 'capital stock at the start of period t in bln$',      #state variable (new)
-        I(t) 'investment in bln$',      #decision variable (new): the agent chooses how much to save
+        K(t) 'capital stock at the start of period t in bln$ (sum of the capital stocks of the deciles)',      #state variable (new)
+* OLD (step 3): investment I(t), now called savings S(t)
+*        I(t) 'investment in bln$',      #decision variable (new): the agent chooses how much to save
+        S(t) 'savings = investment in bln$ (sum of the savings of the deciles)',      #in planner mode the planner chooses it
+        K_DEC(t,d) 'capital stock owned by decile d at the start of period t in bln$',      #state variable (new, step 3)
+        S_DEC(t,d) 'savings = investment of decile d in bln$',      #in planner mode: capital share of d times S
         MIU(t) 'controlled fraction of emissions (abatement rate)',     #decision variable
         WELFARE 'objective variable';
 
@@ -176,10 +194,19 @@ Variables
 C.lo(t,d) = 1e-6;       #consumption stays positive (it enters a fractional power in welfare)
 K.lo(t) = 1e-6;     #strictly positive, since K enters a fractional power
 K.fx('1') = K0;     #initial capital stock is given
-I.lo(t) = 0;        #upper bound I <= GDP is the equation eq_invest_cap
+* OLD (step 3): bound on investment I
+*I.lo(t) = 0;        #upper bound I <= GDP is the equation eq_invest_cap
+S.lo(t) = 0;        #upper bound S <= GDP is the equation eq_invest_cap
+K_DEC.lo(t,d) = 1e-6;       #strictly positive, as K
+K_DEC.fx('1',d) = cap_share(d) * K0;        #initial capital stock of every decile is given by its ownership share
+S_DEC.lo(t,d) = 0;
 ** starting values for the solver (a decent guess: replace depreciation, no growth)
 K.l(t) = K0;
-I.l(t) = delta * K0;
+* OLD (step 3): starting value for I
+*I.l(t) = delta * K0;
+S.l(t) = delta * K0;
+K_DEC.l(t,d) = cap_share(d) * K0;
+S_DEC.l(t,d) = delta * cap_share(d) * K0;
 Y_PROD.l(t) = sum(d, y0('1',d));
 GDP.l(t) = sum(d, y0('1',d));
 PASSTHROUGH.l(t) = 1;       #no carbon cost as a first guess
@@ -190,11 +217,14 @@ E_CDR.up(t) = 10; #in GtCO2
 E_RES.lo(t) = 0;        
 MIU.lo(t) = 0;
 MIU.up(t) = 1;
-TAU_K.fx(t) = tau_k0;       #taxes are fixed for now (step 2); to let the government choose the capital tax, replace this by bounds
+TAU_K.fx(t) = tau_k0;       #taxes are fixed for now; to let the government choose the capital tax, replace this by bounds
 TAU_L.fx(t,d) = tau_l0(d);
 
 Equations
-        eq_capital 'capital accumulation',
+        eq_capital_dec 'capital accumulation of decile d',
+        eq_k_pool 'total capital = sum of the capital of the deciles',
+        eq_s_pool 'total savings = sum of the savings of the deciles',
+        eq_s_split 'planner mode: savings of decile d = capital share of d times total savings',
         eq_invest_cap 'investment cannot exceed output',
         eq_terminal 'terminal condition on capital',
         eq_k_floor 'minimum capital-output ratio in every period',
@@ -221,15 +251,28 @@ Equations
         
 ** economy equations
 ** capital and investment (new)
-eq_capital(t)$(ord(t) < card(t)).. K(t+1) =E= (1 - delta) * K(t) + I(t);        #part of the stock depreciates, investment adds new capital
+* OLD (step 3): one capital stock for the whole economy
+*eq_capital(t)$(ord(t) < card(t)).. K(t+1) =E= (1 - delta) * K(t) + I(t);        #part of the stock depreciates, investment adds new capital
+* NEW (step 3): every decile has its own capital stock; the total is the sum. Adding the equations below over the deciles gives
+* the old equation for K, so nothing changes in the aggregate.
+eq_capital_dec(t,d)$(ord(t) < card(t)).. K_DEC(t+1,d) =E= (1 - delta) * K_DEC(t,d) + S_DEC(t,d);        #part of the stock depreciates, savings add new capital
+eq_k_pool(t)..          K(t) =E= sum(d, K_DEC(t,d));
+eq_s_pool(t)..          S(t) =E= sum(d, S_DEC(t,d));
+* planner mode (--savings=planner): the planner chooses total savings S; the owners of the capital pay for it in proportion to their capital share.
+* With cap_share = dec_share (the default) this is the same split as before (dec_share * I).
+eq_s_split(t,d)$(sw_planner).. S_DEC(t,d) =E= cap_share(d) * S(t);
 
-eq_invest_cap(t)..      I(t) =L= GDP(t);        #0 <= I <= Y
+* OLD (step 3): investment I
+*eq_invest_cap(t)..      I(t) =L= GDP(t);        #0 <= I <= Y
+eq_invest_cap(t)..      S(t) =L= GDP(t);        #0 <= S <= Y
 
 * capital floor in every period (see terminal condition remarks above): prevents running capital down towards the end
 eq_k_floor(t)..         K(t) =G= k_term * Y_PROD(t);      #gross output, not GDP: otherwise the agent could lower the floor by spending more on abatement
 
-* terminal condition: the stock left after the last period, K(T+1) = (1-delta)*K(T) + I(T), must be at least k_term * Y_PROD(T)
-eq_terminal..           sum(tlast, (1 - delta) * K(tlast) + I(tlast)) =G= k_term * sum(tlast, Y_PROD(tlast));
+* terminal condition: the stock left after the last period, K(T+1) = (1-delta)*K(T) + S(T), must be at least k_term * Y_PROD(T)
+* OLD (step 3): with investment I
+*eq_terminal..           sum(tlast, (1 - delta) * K(tlast) + I(tlast)) =G= k_term * sum(tlast, Y_PROD(tlast));
+eq_terminal..           sum(tlast, (1 - delta) * K(tlast) + S(tlast)) =G= k_term * sum(tlast, Y_PROD(tlast));
 
 ** production (new): gross output from capital and labour
 eq_production(t)..      Y_PROD(t) =E= A * K(t)**alpha * L(t)**(1 - alpha);
@@ -256,15 +299,25 @@ eq_return_capital(t)..  RK(t)   =E= alpha * Y_PROD(t) * PASSTHROUGH(t) / K(t);  
 * gets back TAU_K * delta * K_d), and the transfer is split in two parts: the carbon revenue P_EMI * E_RES is paid out with the
 * shares h_carbon(d) (switch recycle), the rest of G with the existing transfer shares h0(d). Both sets of shares sum to 1, so the
 * parts add up to G. With zero taxes and the default switch this is the same as before.
+* OLD (step 3): capital income from a fixed share of the common capital stock
+*eq_decile_income(t,d).. Y(t,d) =E= (1 - TAU_L(t,d)) * WAGE(t) * L(t) * lab_share(d)             #wage income after labour tax
+*                                   + ((1 - TAU_K(t)) * RK(t) + TAU_K(t) * delta) * cap_share(d) * K(t)       #capital income after capital tax (net of depreciation allowance)
+*                                   - (P_EMI(t) * E_RES(t) + COST_EMI(t)) * (w(t,d,'emi') - dec_share(d))        #correction: carbon cost incidence differs from income share
+*                                   + (P_CDR(t) * E_CDR(t) - COST_CDR(t)) * w(t,d,'cdr')         #CDR profits are distributed to households
+*                                   + (G(t) - P_EMI(t) * E_RES(t)) * h0(d)                       #government transfers except carbon revenue: existing shares
+*                                   + P_EMI(t) * E_RES(t) * h_carbon(d);                         #carbon revenue: shares set by the switch recycle
+* NEW (step 3): capital income from the capital stock K_DEC owned by decile d itself
 eq_decile_income(t,d).. Y(t,d) =E= (1 - TAU_L(t,d)) * WAGE(t) * L(t) * lab_share(d)             #wage income after labour tax
-                                   + ((1 - TAU_K(t)) * RK(t) + TAU_K(t) * delta) * cap_share(d) * K(t)       #capital income after capital tax (net of depreciation allowance)
+                                   + ((1 - TAU_K(t)) * RK(t) + TAU_K(t) * delta) * K_DEC(t,d)       #capital income after capital tax (net of depreciation allowance)
                                    - (P_EMI(t) * E_RES(t) + COST_EMI(t)) * (w(t,d,'emi') - dec_share(d))        #correction: carbon cost incidence differs from income share
                                    + (P_CDR(t) * E_CDR(t) - COST_CDR(t)) * w(t,d,'cdr')         #CDR profits are distributed to households
                                    + (G(t) - P_EMI(t) * E_RES(t)) * h0(d)                       #government transfers except carbon revenue: existing shares
                                    + P_EMI(t) * E_RES(t) * h_carbon(d);                         #carbon revenue: shares set by the switch recycle
 
-** consumption (new): income minus the decile's share of investment, so that sum over deciles of C = GDP - I
-eq_consumption(t,d)..   C(t,d) =E= Y(t,d) - dec_share(d) * I(t);
+** consumption (new): income minus the decile's own savings, so that sum over deciles of C = GDP - S
+* OLD (step 3): income minus the income share of total investment
+*eq_consumption(t,d)..   C(t,d) =E= Y(t,d) - dec_share(d) * I(t);
+eq_consumption(t,d)..   C(t,d) =E= Y(t,d) - S_DEC(t,d);
 
 * government budget (step 2): tax revenue, plus carbon revenue, minus CDR payments, minus non-cash spending = cash transfers to households
 * OLD (step 2): without taxes and non-cash spending
@@ -312,8 +365,11 @@ Parameters rep(t,*) 'growth paths (money in bln$)';
 rep(t,'K')        = K.l(t);
 rep(t,'Y_PROD')   = Y_PROD.l(t);
 rep(t,'GDP')      = GDP.l(t);
-rep(t,'I')        = I.l(t);
-rep(t,'sav_rate') = I.l(t) / GDP.l(t);
+* OLD (step 3): investment I
+*rep(t,'I')        = I.l(t);
+*rep(t,'sav_rate') = I.l(t) / GDP.l(t);
+rep(t,'S')        = S.l(t);
+rep(t,'sav_rate') = S.l(t) / GDP.l(t);
 rep(t,'C_total')  = sum(d, C.l(t,d));
 rep(t,'K/Y')      = K.l(t) / GDP.l(t);
 rep(t,'MIU')      = MIU.l(t);
@@ -329,7 +385,16 @@ rep(t,'G')         = G.l(t);
 rep(t,'gdp_check') = GDP.l(t) - (Y_PROD.l(t) - (P_EMI.l(t) * E_RES.l(t) + COST_EMI.l(t)) - TAX_REV.l(t) + (P_CDR.l(t) * E_CDR.l(t) - COST_CDR.l(t)) + G.l(t));       #sum of decile incomes = output - carbon cost - taxes + CDR profit + transfer
 * resource identity: what households receive in total is output minus abatement and removal costs minus non-cash spending (carbon payments and taxes are only moved around)
 rep(t,'resource_check') = GDP.l(t) - (Y_PROD.l(t) - COST_EMI.l(t) - COST_CDR.l(t) - g_noncash(t));
+* checks (new, step 3): total capital and total savings are the sums over the deciles, both differences should be zero
+rep(t,'k_check')   = K.l(t) - sum(d, K_DEC.l(t,d));
+rep(t,'s_check')   = S.l(t) - sum(d, S_DEC.l(t,d));
 display rep;
+
+Parameter rep_dec(t,d,*) 'capital, savings and saving rate by decile (money in bln$)';
+rep_dec(t,d,'K_DEC')    = K_DEC.l(t,d);
+rep_dec(t,d,'S_DEC')    = S_DEC.l(t,d);
+rep_dec(t,d,'sav_rate') = S_DEC.l(t,d) / Y.l(t,d);
+display rep_dec;
 
 Parameter rep_c(t,d) 'consumption by decile in bln$';
 rep_c(t,d) = C.l(t,d);
