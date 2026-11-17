@@ -35,6 +35,10 @@ $if not set savings $set savings planner
 * --carbon_budget=<x> carbon budget in GtCO2 (default 1000). A very large number (e.g. 1e6) means no climate policy
 * --nocarbon=0|1     1: abatement and CDR switched off (MIU = 0, E_CDR = 0, no carbon price). A large carbon budget alone is NOT enough:
 *                     the carbon price is also a source of government revenue, so the solver still uses it (MIU > 0) when taxes are needed
+* --horizon=<n>       number of model periods (default 100). The world "ends" after the last period, so households (Euler) save as if it
+*                     continued while the planner wants to run capital down at the end. This makes the government choose a small
+*                     capital tax even with nothing to redistribute. Using a longer model horizon (e.g. 150) moves this end effect
+*                     out of the first 100 periods, which are the ones reported (set trep) and used in the summary file.
 * --borrow=0|1       1: deciles may borrow (negative savings and negative capital). Default 0. Diagnostic for the no-borrowing corner
 * --runid=<name>    name of the output files (default results)
 $if not set tau_k $set tau_k 0
@@ -47,16 +51,21 @@ $if not set carbon_budget $set carbon_budget 1000
 $if not set euler_end $set euler_end 25
 $if not set nocarbon $set nocarbon 0
 $if not set borrow $set borrow 0
+$if not set horizon $set horizon 100
 $if not set runid $set runid results
 
 *** SETS
-Sets    t 'time' /1*100/,
+Sets    t 'time' /1*%horizon%/,
         d 'deciles' /d1*d%ndec%/,
         f 'economic flow' /emi, cdr, gov/; #emission reduction/carbon tax, carbon removal, governmental redistribution
 
 ** last period (used for the terminal condition on capital)
 Set tlast(t) 'last period';
 tlast(t) = yes$(ord(t) = card(t));
+
+** reporting window: the first 100 periods, also when the model horizon is longer (see --horizon)
+Set trep(t) 'periods used in the summary file';
+trep(t) = yes$(ord(t) <= 100);
 
 ** decile alias
 Alias   (d,dd);
@@ -514,8 +523,8 @@ sm('welfare')     = WELFARE.l;
 sm('iota')        = iota;
 sm('eta_time')    = eta_time;
 sm('tau_k')       = TAU_K.l('1');
-sm('tau_k_max')   = smax(t, TAU_K.l(t));
-sm('tau_k_min')   = smin(t, TAU_K.l(t));
+sm('tau_k_max')   = smax(trep, TAU_K.l(trep));
+sm('tau_k_min')   = smin(trep, TAU_K.l(trep));
 sm('K_1')         = K.l('1');
 sm('K_26')        = K.l('26');
 sm('K_75')        = K.l('75');
@@ -530,10 +539,10 @@ sm('KY_26')       = K.l('26') / GDP.l('26');
 sm('KY_75')       = K.l('75') / GDP.l('75');
 sm('savrate_26')  = S.l('26') / GDP.l('26');
 sm('savrate_75')  = S.l('75') / GDP.l('75');
-sm('sav_avg')     = sum(t, S.l(t)) / sum(t, GDP.l(t));
+sm('sav_avg')     = sum(trep, S.l(trep)) / sum(trep, GDP.l(trep));
 sm('RK_26')       = RK.l('26');
-sm('G_sum')       = sum(t, G.l(t));
-sm('G_min')       = smin(t, G.l(t));
+sm('G_sum')       = sum(trep, G.l(trep));
+sm('G_min')       = smin(trep, G.l(trep));
 sm('TAXREV_26')   = TAX_REV.l('26');
 sm('C_d1_26')     = sum(d$(ord(d) = 1), C.l('26',d));
 sm('C_d2_26')     = sum(d$(ord(d) = 2), C.l('26',d));
@@ -542,9 +551,9 @@ sm('C_d1_75')     = sum(d$(ord(d) = 1), C.l('75',d));
 sm('C_d2_75')     = sum(d$(ord(d) = 2), C.l('75',d));
 sm('C_d3_75')     = sum(d$(ord(d) = 3), C.l('75',d));
 sm('Sdec_min')    = smin((t,d), S_DEC.l(t,d) / Y.l(t,d));      #lowest saving rate of any decile in any period: close to 0 means the no-borrowing bound S_DEC >= 0 binds
-sm('E_total')     = sum(t, E.l(t));
-sm('MIU_max')     = smax(t, MIU.l(t));
-sm('PEMI_max')    = smax(t, P_EMI.l(t));
+sm('E_total')     = sum(trep, E.l(trep));
+sm('MIU_max')     = smax(trep, MIU.l(trep));
+sm('PEMI_max')    = smax(trep, P_EMI.l(trep));
 sm('chk_profit')  = smax(t, abs(rep(t,'profit')));
 sm('chk_gdp')     = smax(t, abs(rep(t,'gdp_check')));
 sm('chk_resource')= smax(t, abs(rep(t,'resource_check')));

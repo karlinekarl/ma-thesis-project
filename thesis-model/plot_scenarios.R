@@ -33,18 +33,26 @@ f1 <- ggplot(long, aes(par, value, colour = savings)) + geom_line() + geom_point
 ggsave(file.path(out, "fig1_tax_grid.png"), f1, width = 10, height = 4, dpi = 150)
 
 ## Figure 2: tax chosen by the government vs inequality aversion
-b <- ok[ok$run %in% c("B", "Bb"), ]
-b$borrow <- factor(ifelse(b$run == "Bb", "households may borrow", "no borrowing (savings >= 0)"),
-                   levels = c("no borrowing (savings >= 0)", "households may borrow"))
+b <- ok[ok$run == "B", ]       # households cannot borrow (savings >= 0); the borrowing diagnostic Bb is not plotted
 f2 <- ggplot(b, aes(par, tau_k, colour = rec)) + geom_line() + geom_point(size = 1.4) +
-  facet_grid(borrow ~ skew) + scale_colour_manual(values = cols) + ylim(0, 1) +
+  facet_wrap(~skew) + scale_colour_manual(values = cols) + ylim(0, 1) +
   labs(x = "inequality aversion iota (within a period)", y = "capital tax chosen by the government", colour = "redistribution of tax revenue",
-       title = "B/C: chosen capital tax vs inequality aversion",
+       title = "B/C: chosen capital tax vs inequality aversion (no borrowing)",
        subtitle = "each point is one run; no climate policy; intertemporal curvature eta fixed at 1.45")
-ggsave(file.path(out, "fig2_tax_vs_iota.png"), f2, width = 10, height = 6.5, dpi = 150)
+# optional 2nd argument: results of an earlier run with a shorter model horizon, drawn as dashed lines for comparison
+cmp_dir <- commandArgs(trailingOnly = TRUE)[2]
+if (!is.na(cmp_dir)) {
+  o <- read.csv(file.path(cmp_dir, "all_runs.csv")); po <- do.call(rbind, strsplit(o$runid, "_"))
+  o$run <- po[, 1]; o$rec <- factor(po[, 2], levels = c("neutral", "equal"), labels = levels(d$rec))
+  o$skew <- factor(sub("^cs", "", po[, 3]), levels = c("0", "0.5"), labels = levels(d$skew)); o$par <- as.numeric(sub("^iota", "", po[, 4]))
+  o <- o[o$run == "B" & o$modelstat == 2, ]
+  f2 <- f2 + geom_line(data = o, linetype = "dashed", alpha = 0.55) +
+    labs(subtitle = "solid: model horizon 200 periods; dashed: horizon 100 (end-of-horizon effect, see text). Each point is one run; eta fixed at 1.45")
+}
+ggsave(file.path(out, "fig2_tax_vs_iota.png"), f2, width = 10, height = 4, dpi = 150)
 
-## Figure 3: consequence of the chosen tax for capital intensity and decile consumption (borrowing allowed, skew 0.5)
-c3 <- b[b$run == "Bb" & b$skew == levels(d$skew)[2], ]
+## Figure 3: consequence of the chosen tax for capital intensity and decile consumption (no borrowing, skew 0.5)
+c3 <- b[b$skew == levels(d$skew)[2], ]
 long3 <- rbind(
   data.frame(c3[, c("par", "rec")], measure = "K/Y in period 75", value = c3$KY_75),
   data.frame(c3[, c("par", "rec")], measure = "consumption of decile 1, period 75", value = c3$C_d1_75),
@@ -52,6 +60,6 @@ long3 <- rbind(
 f3 <- ggplot(long3, aes(par, value, colour = rec)) + geom_line() + geom_point(size = 1.4) +
   facet_wrap(~measure, scales = "free_y") + scale_colour_manual(values = cols) +
   labs(x = "inequality aversion iota", y = NULL, colour = "redistribution of tax revenue",
-       title = "Effect of the chosen tax (borrowing allowed, capital skew 0.5)")
+       title = "Effect of the chosen tax (no borrowing, capital skew 0.5)")
 ggsave(file.path(out, "fig3_effects.png"), f3, width = 10, height = 4, dpi = 150)
 cat("figures written to", out, "\n")

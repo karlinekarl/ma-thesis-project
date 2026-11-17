@@ -1,6 +1,6 @@
 #!/bin/bash
 # Scenario driver for the fiscal sanity checks (meeting 2026-11-11).
-# Usage: OUT=/path/to/output_dir ./run_scenarios.sh [A|B|all]
+# Usage: [HORIZON=200] OUT=/path/to/output_dir ./run_scenarios.sh [A|B|all]   (all = A and B; households cannot borrow in any of them)
 #   A: grid of fixed capital taxes (tax 0, 0.1, ..., 1), as a check that the tax distorts
 #   B: free capital tax, grid of inequality aversion iota, for neutral and equal redistribution (with and without capital skew)
 # Every run writes summary_<runid>.csv in $OUT; at the end all rows are collected in $OUT/all_runs.csv.
@@ -14,7 +14,11 @@ JOBS=${JOBS:-4}
 WHICH=${1:-all}
 mkdir -p "$OUT"
 
-COMMON="--savings=euler --nocarbon=1 --carbon_budget=1e6"
+# model horizon in periods (default 200): longer than the 100 reported periods, so that the end-of-horizon effect on the chosen
+# capital tax stays outside the reported window. With 100 periods the government chooses a tax of about 0.175 even with nothing
+# to redistribute; with 150 a small rest (0.07) remains in some cases; from 200 it is 0 (tested up to 300). HORIZON=100 = old setup.
+HORIZON=${HORIZON:-200}
+COMMON="--savings=euler --nocarbon=1 --carbon_budget=1e6 --horizon=$HORIZON"
 list=$OUT/joblist.txt
 : > "$list"
 
@@ -41,8 +45,8 @@ if [[ $WHICH == B || $WHICH == all ]]; then
     done
   done
 fi
-# same as B but households may borrow: shows the tax beyond the no-borrowing corner of the poorest decile
-if [[ $WHICH == Bb || $WHICH == all ]]; then
+# Bb: same as B but households may borrow (diagnostic only, NOT part of "all": borrowing is not allowed for now)
+if [[ $WHICH == Bb ]]; then
   for rec in neutral equal; do
     for cs in 0 0.5; do
       for iota in 0 0.05 0.1 0.2 0.3 0.5 0.8 0.99 1.2 1.45 2 3 5; do
