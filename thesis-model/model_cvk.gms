@@ -21,6 +21,34 @@ $if not set recycle $set recycle existing
 *                      in the last euler_end years the savings are set to keep capital growing with the population
 $if not set savings $set savings planner
 
+*** SCENARIO SWITCHES (used for the fiscal sanity checks, all defaults = behaviour as before)
+* --tau_k=<x>         fixed capital tax rate (0 to 1), used when --ktax=fixed
+* --ktax=fixed|free   fixed (default): tax rate = tau_k. free: the government chooses ONE constant rate for all periods, between 0 and 1
+* --taxrec=<option>   who receives the tax revenue (capital and labour tax):
+*     existing (default): in the shares of the existing government transfers h0
+*     equal:              an equal amount to every decile
+*     neutral:            every decile gets back exactly the tax it paid itself (pure distortion, no redistribution)
+* --iota=<x>          inequality aversion WITHIN a period (default 1.45). The curvature ACROSS time is eta_time (in the Euler equation)
+* --capskew=<f>       share f (0 to 1) of decile 1's capital ownership is moved to the top decile (capital more concentrated than income).
+*                     f = 1: decile 1 owns nothing (can make the Euler mode infeasible: a household without assets cannot borrow)
+* --gfloor=0|1        1 (default): the government balance G (cash transfers) cannot be negative
+* --carbon_budget=<x> carbon budget in GtCO2 (default 1000). A very large number (e.g. 1e6) means no climate policy
+* --nocarbon=0|1     1: abatement and CDR switched off (MIU = 0, E_CDR = 0, no carbon price). A large carbon budget alone is NOT enough:
+*                     the carbon price is also a source of government revenue, so the solver still uses it (MIU > 0) when taxes are needed
+* --borrow=0|1       1: deciles may borrow (negative savings and negative capital). Default 0. Diagnostic for the no-borrowing corner
+* --runid=<name>    name of the output files (default results)
+$if not set tau_k $set tau_k 0
+$if not set ktax $set ktax fixed
+$if not set taxrec $set taxrec existing
+$if not set iota $set iota 1.45
+$if not set capskew $set capskew 0
+$if not set gfloor $set gfloor 1
+$if not set carbon_budget $set carbon_budget 1000
+$if not set euler_end $set euler_end 25
+$if not set nocarbon $set nocarbon 0
+$if not set borrow $set borrow 0
+$if not set runid $set runid results
+
 *** SETS
 Sets    t 'time' /1*100/,
         d 'deciles' /d1*d%ndec%/,
@@ -38,8 +66,9 @@ Scalars t0 'initial year' /2025/,
         a_cdr 'baseline cost of CDR in $/tCO2' /100/,
         b_cdr 'marginal removal cost in $/tCO2' /100/,
         b_emi 'marginal abatement cost at full abatement (MIU = 1)in $/tCO2' /500/,
-        carbon_budget 'carbon budget in GtCO2' /1000/,
-        ineq_aversion 'inequality aversion' /1.45/,     #curvature of welfare function
+        carbon_budget 'carbon budget in GtCO2' /%carbon_budget%/,
+        iota 'inequality aversion: curvature of welfare across deciles within a period' /%iota%/,
+        eta_time 'curvature of welfare across time (intertemporal; used in the Euler equation)' /1.45/,
         time_pref 'pure rate of social time preference' /0.015/;        #welfare weight on future gen vs current gen
 
 *** GROWTH MODEL PARAMETERS: production Y = A * K^alpha * L^(1-alpha), capital K(t+1) = (1-delta)*K(t) + S(t)
@@ -50,11 +79,15 @@ Scalars alpha 'capital share in Cobb-Douglas production' /0.3/,
         A     'total factor productivity (calibrated below)',
         K0    'initial capital stock in bln$ (calibrated below)',
         k_term 'minimum capital-output ratio K/Y in every period and after the last period' /2.75/,
-        tau_k0 'capital tax rate on the return net of depreciation (input, fixed for now; 0 = no capital tax)' /0/,
+        tau_k0 'capital tax rate on the return net of depreciation (input when --ktax=fixed; 0 = no capital tax)' /%tau_k%/,
+        sw_ktax_free 'switch set below from --ktax: 1 = the government chooses the capital tax, 0 = fixed to tau_k0',
+        sw_taxneutral 'switch set below from --taxrec: 1 = every decile gets back the tax it paid',
+        sw_logwelf 'switch: 1 if iota = 1 (log aggregation across deciles)',
+        c_scale 'unit of consumption used inside the welfare aggregation (numerical scaling only)' /1e4/,
         sw_planner 'switch set below from --savings: 1 = planner chooses savings, 0 = households choose',
         sw_euler   'switch set below from --savings: 1 = households choose savings with the Euler equation, 0 = planner',
         time_pref_hh 'pure rate of time preference of the households (used in the Euler equation)',
-        euler_end 'number of years at the end of the horizon in which savings are not chosen but set to keep capital growing with population' /25/;
+        euler_end 'number of years at the end of the horizon in which savings are not chosen but set to keep capital growing with population (--euler_end=<n>)' /%euler_end%/;
 
 Parameters
         year(t) 'calendar year',
@@ -70,6 +103,7 @@ Parameters
         g_noncash(t) 'non-cash government spending (public services) in bln$, predetermined path (0 for now)',
         h0(d) 'shares of decile d in the existing government transfers (input data)',
         h_carbon(d) 'shares of decile d in the carbon revenue, set by the switch recycle',
+        h_tax(d) 'shares of decile d in the tax revenue, set by the switch taxrec (not used if taxrec = neutral)',
         ets(t) 'cap on total emissions in GtCO2';
 
 ** define parameters
@@ -91,10 +125,13 @@ $endif
 * CAPITAL OWNERSHIP OF HH: share of the capital stock owned by decile d, must sum to 1.
 * In the reference model this is data (decile share of capital income). For now it is set equal to the income share (neutral);
 * replace the numbers below with real data later (e.g. capital more concentrated at the top than income).
+* With --capskew=1 the lowest decile owns nothing and its share is moved to the top decile (capital more concentrated than income).
 $ifthen %ndec%==1
 cap_share('d1') = 1;
 $elseif %ndec%==3
 cap_share(d) = dec_share(d);
+cap_share('d3') = cap_share('d3') + %capskew% * cap_share('d1');
+cap_share('d1') = (1 - %capskew%) * cap_share('d1');
 $else
 $error Add the capital ownership shares of the deciles to the cap_share block for this value of ndec
 $endif
@@ -157,6 +194,31 @@ $else
 $error Unknown value for --recycle. Use existing, equal or income.
 $endif
 
+* SHARES OF TAX REVENUE, chosen with the switch taxrec (see top of the file)
+sw_taxneutral = 0;
+$ifthen "%taxrec%"=="existing"
+h_tax(d) = h0(d);
+$elseif "%taxrec%"=="equal"
+h_tax(d) = 1 / card(d);
+$elseif "%taxrec%"=="neutral"
+h_tax(d) = h0(d);       #not used: every decile gets back what it paid (TAX_PAID)
+sw_taxneutral = 1;
+$else
+$error Unknown value for --taxrec. Use existing, equal or neutral.
+$endif
+
+* capital tax: fixed to tau_k0 or chosen by the government (see top of the file)
+$ifthen "%ktax%"=="fixed"
+sw_ktax_free = 0;
+$elseif "%ktax%"=="free"
+sw_ktax_free = 1;
+$else
+$error Unknown value for --ktax. Use fixed or free.
+$endif
+
+* inequality aversion of exactly 1 means log utility across deciles (the power formula divides by 1 - iota)
+sw_logwelf = 1$(abs(iota - 1) < 1e-9);
+
 * savings switch (see top of the file)
 $ifthen "%savings%"=="planner"
 sw_planner = 1;
@@ -190,6 +252,8 @@ Variables
         Y(t,d) 'final income of decile d in bln$ (share of gross output plus policy terms)',
         C(t,d) 'consumption of decile d in bln$ (income minus its savings)',      #only consumption enters welfare
         G(t) 'governmental fiscal balance in bln$',     #cash transfers = tax revenue + carbon revenue - CDR payments - non-cash spending
+        TAX_PAID(t,d) 'capital and labour tax paid by decile d in bln$',
+        CAGG(t) 'consumption aggregated over the deciles (inequality aversion iota) in bln$',
         TAU_K(t) 'capital tax rate',        #fixed to tau_k0 for now
         TAU_L(t,d) 'labour tax rate of decile d',       #fixed to tau_l0(d) for now
         TAX_REV(t) 'revenue from capital and labour taxes in bln$',
@@ -206,9 +270,15 @@ C.lo(t,d) = 1e-6;       #consumption stays positive (it enters a fractional powe
 K.lo(t) = 1e-6;     #strictly positive, since K enters a fractional power
 K.fx('1') = K0;     #initial capital stock is given
 S.lo(t) = 0;        #upper bound S <= GDP is the equation eq_invest_cap
-K_DEC.lo(t,d) = 1e-6;       #strictly positive, as K
+K_DEC.lo(t,d) = 0;       #can be zero (with --capskew=1 decile 1 owns no capital). Total K stays strictly positive
+CAGG.lo(t) = 1e-6;
+CAGG.l(t) = sum(d, y0('1',d)) / card(d);
+G.lo(t)$(%gfloor% = 1) = 0;       #cash transfers cannot be negative
 K_DEC.fx('1',d) = cap_share(d) * K0;        #initial capital stock of every decile is given by its ownership share
 S_DEC.lo(t,d) = 0;
+* --borrow=1: a decile may save less than zero (and hold negative capital = debt). Only used to check whether a result is just the no-borrowing corner
+S_DEC.lo(t,d)$(%borrow% = 1) = -inf;
+K_DEC.lo(t,d)$(%borrow% = 1) = -inf;
 
 ** starting values for the solver (a decent guess: replace depreciation, no growth)
 K.l(t) = K0;
@@ -216,8 +286,8 @@ S.l(t) = delta * K0;
 K_DEC.l(t,d) = cap_share(d) * K0;
 S_DEC.l(t,d) = delta * cap_share(d) * K0;
 * the Euler equation contains log(C): start from sensible incomes and consumption (only in euler mode, so planner mode is unchanged)
-Y.l(t,d)$(sw_euler) = y0('1',d);
-C.l(t,d)$(sw_euler) = y0('1',d) - delta * cap_share(d) * K0;
+Y.l(t,d)$(sw_euler or %nocarbon% = 1) = y0('1',d);
+C.l(t,d)$(sw_euler or %nocarbon% = 1) = y0('1',d) - delta * cap_share(d) * K0;
 *
 Y_PROD.l(t) = sum(d, y0('1',d));
 GDP.l(t) = sum(d, y0('1',d));
@@ -229,8 +299,14 @@ E_CDR.up(t) = 10; #in GtCO2
 E_RES.lo(t) = 0;        
 MIU.lo(t) = 0;
 MIU.up(t) = 1;
-TAU_K.fx(t) = tau_k0;       #taxes are fixed for now; to let the government choose the capital tax, replace this by bounds
-TAU_L.fx(t,d) = tau_l0(d);
+MIU.fx(t)$(%nocarbon% = 1) = 0;        #fiscal sanity checks without any climate policy
+E_CDR.fx(t)$(%nocarbon% = 1) = 0;
+* capital tax: fixed to tau_k0, or (--ktax=free) chosen by the government between 0 and 1 (one constant rate, see eq_tau_const)
+TAU_K.fx(t)$(not sw_ktax_free) = tau_k0;
+TAU_K.lo(t)$(sw_ktax_free) = 0;
+TAU_K.up(t)$(sw_ktax_free) = 1;
+TAU_K.l(t) = tau_k0;
+TAU_L.fx(t,d) = tau_l0(d);      #labour tax stays fixed: without a labour-leisure choice it would not distort anything
 
 Equations
         eq_capital_dec 'capital accumulation of decile d',
@@ -249,6 +325,10 @@ Equations
         eq_decile_income 'decile income',
         eq_consumption 'decile consumption',
         eq_tax_revenue 'revenue from capital and labour taxes',
+        eq_tax_paid 'tax paid by decile d',
+        eq_tau_const 'free capital tax: same rate in every period',
+        eq_cagg 'aggregation of the decile consumption within a period (power mean with exponent 1 - iota)',
+        eq_cagg_log 'same for iota = 1 (geometric mean)',
         eq_gov_balance 'governmental balance',
         eq_total_income 'total income',
         eq_res_emissions 'residual emissions',
@@ -277,12 +357,12 @@ eq_s_split(t,d)$(sw_planner).. S_DEC(t,d) =E= cap_share(d) * S(t);
 * euler mode (--savings=euler): every decile chooses its own savings S_DEC. A household that saves one unit in t gets back, in t+1, the
 * undepreciated unit plus the return on capital after tax: R(t+1) = 1 - delta + (1 - TAU_K) * RK + TAU_K * delta (the capital tax is
 * paid on the return net of depreciation, as in eq_decile_income). It saves until giving up one unit of consumption today is worth exactly
-* what R(t+1) units of consumption tomorrow are worth, discounted at time_pref_hh. For utility C^(1-ineq_aversion)/(1-ineq_aversion)
-* (as in eq_welfare) this gives, in logs: log C(t+1) - log C(t) = (log R(t+1) - log(1 + time_pref_hh)) / ineq_aversion.
+* what R(t+1) units of consumption tomorrow are worth, discounted at time_pref_hh. For utility C^(1-eta_time)/(1-eta_time)
+* (as in eq_welfare) this gives, in logs: log C(t+1) - log C(t) = (log R(t+1) - log(1 + time_pref_hh)) / eta_time.
 * The household takes prices, taxes and transfers as given. Consumption C is the total of the decile (not per person), as in eq_welfare.
 * The equation links t to t+1, so it is imposed up to the period euler_end years before the end; after that eq_s_pin applies.
 eq_euler(t,d)$(sw_euler and ord(t) <= card(t) - euler_end)..
-        log(C(t+1,d)) - log(C(t,d)) =E= (log(1 - delta + (1 - TAU_K(t+1)) * RK(t+1) + TAU_K(t+1) * delta) - log(1 + time_pref_hh)) / ineq_aversion;
+        log(C(t+1,d)) - log(C(t,d)) =E= (log(1 - delta + (1 - TAU_K(t+1)) * RK(t+1) + TAU_K(t+1) * delta) - log(1 + time_pref_hh)) / eta_time;
 
 * in the last euler_end years (no future to plan for) every decile saves just enough to keep its capital growing with the population
 * (K_DEC(t+1) = (1 + pop_growth) * K_DEC(t), i.e. savings = (delta + pop_growth) * capital). Same idea as in the reference model,
@@ -317,7 +397,8 @@ eq_decile_income(t,d).. Y(t,d) =E= (1 - TAU_L(t,d)) * WAGE(t) * L(t) * lab_share
                                    + ((1 - TAU_K(t)) * RK(t) + TAU_K(t) * delta) * K_DEC(t,d)       #capital income after capital tax (net of depreciation allowance)
                                    - (P_EMI(t) * E_RES(t) + COST_EMI(t)) * (w(t,d,'emi') - dec_share(d))        #correction: carbon cost incidence differs from income share
                                    + (P_CDR(t) * E_CDR(t) - COST_CDR(t)) * w(t,d,'cdr')         #CDR profits are distributed to households
-                                   + (G(t) - P_EMI(t) * E_RES(t)) * h0(d)                       #government transfers except carbon revenue: existing shares
+                                   + (1 - sw_taxneutral) * TAX_REV(t) * h_tax(d) + sw_taxneutral * TAX_PAID(t,d)        #tax revenue: shares set by the switch taxrec (neutral: back to whoever paid it)
+                                   + (- P_CDR(t) * E_CDR(t) - g_noncash(t)) * h0(d)             #CDR payments and non-cash spending are carried by the existing shares
                                    + P_EMI(t) * E_RES(t) * h_carbon(d);                         #carbon revenue: shares set by the switch recycle
 
 ** HH CONSUMPTION: income minus the decile's own savings, so that sum over deciles of C = GDP - S
@@ -326,6 +407,9 @@ eq_consumption(t,d)..   C(t,d) =E= Y(t,d) - S_DEC(t,d);
 
 *** GOVERNMENT budget: tax revenue, plus carbon revenue, minus CDR payments, minus non-cash spending = cash transfers to households
 eq_tax_revenue(t)..     TAX_REV(t) =E= TAU_K(t) * (RK(t) - delta) * K(t) + sum(d, TAU_L(t,d) * WAGE(t) * L(t) * lab_share(d));
+eq_tax_paid(t,d)..      TAX_PAID(t,d) =E= TAU_K(t) * (RK(t) - delta) * K_DEC(t,d) + TAU_L(t,d) * WAGE(t) * L(t) * lab_share(d);
+* free capital tax: the government chooses one rate that holds in all periods (as in the reference model, ktax_path = const)
+eq_tau_const(t)$(sw_ktax_free and ord(t) > 1)..  TAU_K(t) =E= TAU_K('1');
 eq_gov_balance(t)..     G(t) =E= TAX_REV(t) + P_EMI(t) * E_RES(t) - P_CDR(t) * E_CDR(t) - g_noncash(t);     #government collects taxes and carbon payments, pays CDR providers and non-cash spending, the rest is transferred
 eq_total_income(t)..    GDP(t) =E= sum(d, Y(t,d));      #Y = sum of the decile incomes
 
@@ -352,7 +436,13 @@ eq_price_cdr(t)..       P_CDR(t) =E= MC_CDR(t);
 
 
 *** OBJECTIVE function
-eq_welfare..            WELFARE =E= sum((t,d), (C(t,d)**(1-ineq_aversion) / (1-ineq_aversion) - 1) * (1 / ((1 + time_pref)**(year(t) - t0))));
+* Two curvatures (as in the reference model): iota = inequality aversion between deciles within a period, eta_time = curvature across time.
+* Step 1: consumption of the deciles is aggregated with equal weights, CAGG = (mean over d of C^(1-iota))^(1/(1-iota)) (c_scale only for numerical scaling).
+*         iota = 0: plain sum (no concern for who consumes), iota = 1: geometric mean, iota -> infinity: the poorest decile counts only.
+* Step 2: the aggregate is discounted over time with curvature eta_time. For iota = eta_time this is the same as the old welfare (a CRRA sum over t and d, up to a constant).
+eq_cagg(t)$(not sw_logwelf)..   CAGG(t) =E= c_scale * (sum(d, (C(t,d) / c_scale)**(1-iota)) / card(d))**(1 / (1-iota));
+eq_cagg_log(t)$(sw_logwelf)..   CAGG(t) =E= c_scale * exp(sum(d, log(C(t,d) / c_scale)) / card(d));
+eq_welfare..            WELFARE =E= sum(t, (CAGG(t)**(1-eta_time) / (1-eta_time) - 1) * (1 / ((1 + time_pref)**(year(t) - t0))));
 
 
 *** MODEL
@@ -394,18 +484,84 @@ rep_dec(t,d,'sav_rate') = S_DEC.l(t,d) / Y.l(t,d);
 * residual of the Euler equation (zero where the equation is imposed, i.e. in euler mode up to euler_end years before the end)
 rep_dec(t,d,'euler_resid')$(sw_euler and ord(t) <= card(t) - euler_end)
         = log(C.l(t+1,d)) - log(C.l(t,d))
-          - (log(1 - delta + (1 - TAU_K.l(t+1)) * RK.l(t+1) + TAU_K.l(t+1) * delta) - log(1 + time_pref_hh)) / ineq_aversion;
+          - (log(1 - delta + (1 - TAU_K.l(t+1)) * RK.l(t+1) + TAU_K.l(t+1) * delta) - log(1 + time_pref_hh)) / eta_time;
 display rep_dec;
 
 * saving rate of an economy on a balanced growth path (capital grows with population, no taxes, no carbon cost), for comparison with sav_rate
 Scalar sav_rate_ss 'saving rate of the balanced growth path (reference value)';
-sav_rate_ss = (delta + pop_growth) * alpha / (delta + ineq_aversion * pop_growth + time_pref_hh);
+sav_rate_ss = (delta + pop_growth) * alpha / (delta + eta_time * pop_growth + time_pref_hh);
 display sav_rate_ss;
 
 Parameter rep_c(t,d) 'consumption by decile in bln$';
 rep_c(t,d) = C.l(t,d);
 display rep_c;
 
-execute_unload "results.gdx";
+
+*** SUMMARY of the run in one line (csv), used by the scenario driver run_scenarios.sh
+Scalars  sm_mod 'model status', sm_sol 'solver status',
+         sm_yr1 'period for the early GDP snapshot' /26/,
+         sm_yr2 'period for the late GDP snapshot' /75/;
+sm_mod = cdr_inequality.modelstat;
+sm_sol = cdr_inequality.solvestat;
+Set smk 'names of the summary numbers' / modelstat, solvestat, welfare, iota, eta_time, tau_k, tau_k_max, tau_k_min,
+        K_1, K_26, K_75, K_100, GDP_1, GDP_26, GDP_75, GDP_100, growth_gdp, growth_pc, KY_26, KY_75, savrate_26, savrate_75, sav_avg,
+        RK_26, G_sum, G_min, TAXREV_26, C_d1_26, C_d2_26, C_d3_26, C_d1_75, C_d2_75, C_d3_75, Sdec_min,
+        E_total, MIU_max, PEMI_max, chk_profit, chk_gdp, chk_resource, chk_euler /;
+Parameters sm(smk) 'summary numbers of the run (decile columns assume ndec = 3)';
+sm('modelstat')   = sm_mod;
+sm('solvestat')   = sm_sol;
+sm('welfare')     = WELFARE.l;
+sm('iota')        = iota;
+sm('eta_time')    = eta_time;
+sm('tau_k')       = TAU_K.l('1');
+sm('tau_k_max')   = smax(t, TAU_K.l(t));
+sm('tau_k_min')   = smin(t, TAU_K.l(t));
+sm('K_1')         = K.l('1');
+sm('K_26')        = K.l('26');
+sm('K_75')        = K.l('75');
+sm('K_100')       = K.l('100');
+sm('GDP_1')       = GDP.l('1');
+sm('GDP_26')      = GDP.l('26');
+sm('GDP_75')      = GDP.l('75');
+sm('GDP_100')     = GDP.l('100');
+sm('growth_gdp')  = 100 * ((GDP.l('75') / GDP.l('26'))**(1 / 49) - 1);        #average annual growth between periods 26 and 75, in %
+sm('growth_pc')   = 100 * ((GDP.l('75') / L('75') / (GDP.l('26') / L('26')))**(1 / 49) - 1);    #same per unit of labour
+sm('KY_26')       = K.l('26') / GDP.l('26');
+sm('KY_75')       = K.l('75') / GDP.l('75');
+sm('savrate_26')  = S.l('26') / GDP.l('26');
+sm('savrate_75')  = S.l('75') / GDP.l('75');
+sm('sav_avg')     = sum(t, S.l(t)) / sum(t, GDP.l(t));
+sm('RK_26')       = RK.l('26');
+sm('G_sum')       = sum(t, G.l(t));
+sm('G_min')       = smin(t, G.l(t));
+sm('TAXREV_26')   = TAX_REV.l('26');
+sm('C_d1_26')     = sum(d$(ord(d) = 1), C.l('26',d));
+sm('C_d2_26')     = sum(d$(ord(d) = 2), C.l('26',d));
+sm('C_d3_26')     = sum(d$(ord(d) = 3), C.l('26',d));
+sm('C_d1_75')     = sum(d$(ord(d) = 1), C.l('75',d));
+sm('C_d2_75')     = sum(d$(ord(d) = 2), C.l('75',d));
+sm('C_d3_75')     = sum(d$(ord(d) = 3), C.l('75',d));
+sm('Sdec_min')    = smin((t,d), S_DEC.l(t,d) / Y.l(t,d));      #lowest saving rate of any decile in any period: close to 0 means the no-borrowing bound S_DEC >= 0 binds
+sm('E_total')     = sum(t, E.l(t));
+sm('MIU_max')     = smax(t, MIU.l(t));
+sm('PEMI_max')    = smax(t, P_EMI.l(t));
+sm('chk_profit')  = smax(t, abs(rep(t,'profit')));
+sm('chk_gdp')     = smax(t, abs(rep(t,'gdp_check')));
+sm('chk_resource')= smax(t, abs(rep(t,'resource_check')));
+sm('chk_euler')   = smax((t,d), abs(rep_dec(t,d,'euler_resid')));
+
+File fsum / "summary_%runid%.csv" /;
+fsum.pc = 5;        #csv output
+fsum.nd = 6;
+fsum.nw = 0;
+put fsum;
+put 'runid';
+loop(smk, put smk.tl);
+put /;
+put '%runid%';
+loop(smk, put sm(smk));
+putclose;
+
+execute_unload "%runid%.gdx";
 
 

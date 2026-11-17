@@ -1,0 +1,70 @@
+#!/bin/bash
+# Scenario driver for the fiscal sanity checks (meeting 2026-11-11).
+# Usage: OUT=/path/to/output_dir ./run_scenarios.sh [A|B|all]
+#   A: grid of fixed capital taxes (tax 0, 0.1, ..., 1), as a check that the tax distorts
+#   B: free capital tax, grid of inequality aversion iota, for neutral and equal redistribution (with and without capital skew)
+# Every run writes summary_<runid>.csv in $OUT; at the end all rows are collected in $OUT/all_runs.csv.
+# All runs: households choose savings (Euler), no climate policy (--nocarbon=1).
+
+set -u
+GAMS=/Library/Frameworks/GAMS.framework/Versions/Current/Resources/gams
+MODEL="$(cd "$(dirname "$0")" && pwd)/model_cvk.gms"
+OUT=${OUT:?set OUT to an output directory}
+JOBS=${JOBS:-4}
+WHICH=${1:-all}
+mkdir -p "$OUT"
+
+COMMON="--savings=euler --nocarbon=1 --carbon_budget=1e6"
+list=$OUT/joblist.txt
+: > "$list"
+
+# runid : extra GAMS options. The runid carries the scenario labels: <run>_<taxrec>_cs<capskew>_<tau or iota>
+if [[ $WHICH == A || $WHICH == all ]]; then
+  for rec in neutral equal; do
+    for cs in 0 0.5; do
+      for tau in 0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1; do
+        echo "A_${rec}_cs${cs}_tau${tau} --ktax=fixed --tau_k=$tau --taxrec=$rec --capskew=$cs" >> "$list"
+      done
+    done
+  done
+  # control: planner chooses savings, the tax cannot distort
+  for tau in 0 0.2 0.5; do
+    echo "Apl_neutral_cs0_tau${tau} --savings=planner --ktax=fixed --tau_k=$tau --taxrec=neutral" >> "$list"
+  done
+fi
+if [[ $WHICH == B || $WHICH == all ]]; then
+  for rec in neutral equal; do
+    for cs in 0 0.5; do
+      for iota in 0 0.05 0.1 0.2 0.3 0.5 0.8 0.99 1.2 1.45 2 3 5; do
+        echo "B_${rec}_cs${cs}_iota${iota} --ktax=free --iota=$iota --taxrec=$rec --capskew=$cs" >> "$list"
+      done
+    done
+  done
+fi
+# same as B but households may borrow: shows the tax beyond the no-borrowing corner of the poorest decile
+if [[ $WHICH == Bb || $WHICH == all ]]; then
+  for rec in neutral equal; do
+    for cs in 0 0.5; do
+      for iota in 0 0.05 0.1 0.2 0.3 0.5 0.8 0.99 1.2 1.45 2 3 5; do
+        echo "Bb_${rec}_cs${cs}_iota${iota} --ktax=free --iota=$iota --taxrec=$rec --capskew=$cs --borrow=1" >> "$list"
+      done
+    done
+  done
+fi
+
+run_one() {
+  id=$1; shift
+  d="$OUT/$id"; mkdir -p "$d"
+  ( cd "$d" && "$GAMS" "$MODEL" $COMMON --runid="$id" "$@" lo=0 o="$id.lst" > /dev/null 2>&1 )
+  cp "$d/summary_$id.csv" "$OUT/" 2>/dev/null
+}
+export -f run_one; export GAMS MODEL COMMON OUT
+
+# note: the planner control overrides --savings, since later GAMS options win
+cat "$list" | xargs -P "$JOBS" -L 1 bash -c 'run_one "$@"' _
+
+# collect (header from the first file)
+first=$(ls "$OUT"/summary_*.csv | head -1)
+head -1 "$first" > "$OUT/all_runs.csv"
+for f in "$OUT"/summary_*.csv; do tail -n +2 "$f" >> "$OUT/all_runs.csv"; done
+echo "done: $(($(wc -l < "$OUT/all_runs.csv") - 1)) of $(wc -l < "$list") runs in $OUT/all_runs.csv"
