@@ -16,10 +16,12 @@ $if not set recycle $set recycle existing
 
 *** SAVINGS
 * Who decides how much is saved? Call GAMS with --savings=<option>:
-*   planner (default): one planner chooses total savings S (as before); every decile pays its capital share of it
-*   euler:             every decile chooses its own savings S_DEC from the Euler equation (given the after-tax return on capital);
-*                      in the last euler_end years the savings are set to keep capital growing with the population
-$if not set savings $set savings planner
+*   euler (default):   every decile chooses its own savings S_DEC from the Euler equation (given the after-tax return on capital);
+*                      in the last euler_end years the savings are set to keep capital growing with the population.
+*                      Only in this mode do taxes on capital (and, with --labor_elas, on labour) distort.
+*   planner:           one planner chooses total savings S (the earlier default); every decile pays its capital share of it.
+*                      The capital tax is then not distortive: it only moves money between deciles. Kept as a control.
+$if not set savings $set savings euler
 
 *** SCENARIO SWITCHES (used for the fiscal sanity checks, all defaults = behaviour as before)
 * --tau_k=<x>         fixed capital tax rate (0 to 1), used when --ktax=fixed
