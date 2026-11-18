@@ -299,6 +299,8 @@ Variables
 ** BOUND variables
 C.lo(t,d) = 1e-6;       #consumption stays positive (it enters a fractional power in welfare)
 K.lo(t) = 1e-6;     #strictly positive, since K enters a fractional power
+Y_PROD.lo(t) = 1;   #gross output is about 1e5 bln$ at a solution; the bound only keeps the solver away from Y_PROD = 0, where eq_passthrough divides by it
+RK.lo(t) = 0;       #marginal product of capital is never negative at a solution; keeps the log of the gross return in eq_euler defined during the search
 K.fx('1') = K0;     #initial capital stock is given
 S.lo(t) = 0;        #upper bound S <= GDP is the equation eq_invest_cap
 K_DEC.lo(t,d) = 0;       #can be zero (with --capskew=1 decile 1 owns no capital). Total K stays strictly positive
