@@ -17,6 +17,39 @@ write.csv(d[d$modelstat != 2, c("runid", "modelstat")], file.path(out, "infeasib
 theme_set(theme_minimal(base_size = 11) + theme(legend.position = "bottom", panel.grid.minor = element_blank()))
 cols <- c("neutral (back to payer)" = "#1b6ca8", "equal per capita" = "#d95f02")
 
+has_ab <- any(d$run %in% c("A", "Apl", "B"))      # capital tax runs (run_scenarios.sh A / B)
+has_l  <- any(d$run %in% c("C", "Cc", "D"))        # labour tax runs (run_scenarios.sh L)
+
+## Figure L1 / L2: labour tax runs (hours are the labour supply response, 1 = baseline)
+if (has_l) {
+  phi <- unique(d$labor_phi[d$run %in% c("C", "D")])[1]
+  g <- ok[ok$run %in% c("C", "Cc") & (ok$rec == "neutral (back to payer)" | ok$run == "Cc"), ]
+  g$series <- ifelse(g$run == "Cc", "no labour supply (lump sum, control)",
+                     "households choose hours (neutral refund)")
+  g2 <- ok[ok$run == "C" & ok$rec == "equal per capita", ]
+  g2$series <- "households choose hours (equal per capita refund)"
+  g <- rbind(g, g2)
+  long <- rbind(
+    data.frame(g[, c("par", "series")], measure = "hours worked in period 75 (1 = no labour tax)", value = g$Hbar_75),
+    data.frame(g[, c("par", "series")], measure = "GDP in period 75 (bln $)", value = g$GDP_75),
+    data.frame(g[, c("par", "series")], measure = "capital-output ratio K/Y in period 75", value = g$KY_75))
+  fl1 <- ggplot(long, aes(par, value, colour = series)) + geom_line() + geom_point() +
+    facet_wrap(~measure, scales = "free_y") +
+    labs(x = "labour tax rate (fixed)", y = NULL, colour = NULL,
+         title = "C: a labour tax lowers hours and GDP only if households choose their hours",
+         subtitle = paste0("elasticity of hours phi = ", phi, "; no climate policy, capital tax 0"))
+  ggsave(file.path(out, "fig4_labour_tax_grid.png"), fl1, width = 10, height = 4, dpi = 150)
+
+  dd <- ok[ok$run == "D", ]
+  fl2 <- ggplot(dd, aes(par, tau_l, colour = rec)) + geom_line() + geom_point(size = 1.4) +
+    facet_wrap(~skew) + scale_colour_manual(values = cols) + ylim(0, 1) +
+    labs(x = "inequality aversion iota (within a period)", y = "labour tax chosen by the government", colour = "redistribution of tax revenue",
+         title = "D: chosen labour tax vs inequality aversion",
+         subtitle = paste0("each point is one run; elasticity of hours phi = ", phi, "; no climate policy, capital tax 0"))
+  ggsave(file.path(out, "fig5_labour_tax_vs_iota.png"), fl2, width = 10, height = 4, dpi = 150)
+}
+
+if (has_ab) {
 ## Figure 1: fixed capital tax grid (euler savings): does the tax distort?
 a <- ok[ok$run %in% c("A", "Apl") & ok$rec == "neutral (back to payer)" &
         (ok$run == "A" & ok$skew == "capital share = income share" | ok$run == "Apl"), ]
@@ -65,4 +98,5 @@ f3 <- ggplot(long3, aes(par, value, colour = rec)) + geom_line() + geom_point(si
   labs(x = "inequality aversion iota", y = NULL, colour = "redistribution of tax revenue",
        title = "Effect of the chosen tax (no borrowing, capital skew 0.5)")
 ggsave(file.path(out, "fig3_effects.png"), f3, width = 10, height = 4, dpi = 150)
+}
 cat("figures written to", out, "\n")

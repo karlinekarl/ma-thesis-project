@@ -45,6 +45,12 @@ $if not set savings $set savings planner
 * --htm_kappa=<x>   saving rate of a rule-of-thumb decile = x percent of the balanced-growth saving rate (delta + pop_growth) * K0 / Y0
 *                   (default 40, as in the reference model). The same x for every rule-of-thumb decile, unless a decile has its own value:
 * --htm_kappa_d1=<x>, --htm_kappa_d2=<x>, --htm_kappa_d3=<x>   own x for decile 1, 2 or 3 (add a line below for more deciles)
+* --labor_elas=<x>  labour supply elasticity phi times 100 (default 0 = labour supply fixed, the labour tax is then a lump sum). With x > 0 (at least 10)
+*                   households choose their hours: hours = [PASSTHROUGH * (1 - labour tax) / (1 - tau_l0)]^phi, 1 at the baseline tax schedule
+*                   (same formula and switch name as in the reference model). Hours enter production and wage income; welfare counts the free
+*                   time gained (GHH preferences: consumption minus the change in the effort cost). So a labour tax now distorts.
+* --ltax=fixed|free   fixed (default): labour tax rate = tau_l, the same for all deciles. free: the government chooses ONE constant rate (0 to 0.95)
+* --tau_l=<x>         fixed labour tax rate (0 to 0.95), used when --ltax=fixed (default 0)
 * --runid=<name>    name of the output files (default results)
 $if not set tau_k $set tau_k 0
 $if not set ktax $set ktax fixed
@@ -58,6 +64,9 @@ $if not set nocarbon $set nocarbon 0
 $if not set borrow $set borrow 0
 $if not set htm_n $set htm_n 0
 $if not set htm_kappa $set htm_kappa 40
+$if not set labor_elas $set labor_elas 0
+$if not set ltax $set ltax fixed
+$if not set tau_l $set tau_l 0
 $if not set horizon $set horizon 100
 $if not set runid $set runid results
 
@@ -261,6 +270,24 @@ $if set htm_kappa_d3 htm_kappa(d)$(ord(d) = 3) = %htm_kappa_d3%;
 s_htm(d) = htm_kappa(d) / 100 * (delta + pop_growth) * K0 / sum(dd, y0('1',dd));
 abort$(card(htm) > 0 and not sw_euler) "--htm_n needs --savings=euler (in planner mode the planner chooses the savings)";
 
+* labour supply (--labor_elas) and labour tax (--ltax, --tau_l)
+* tau_l0(d) (above) is the BASELINE labour tax schedule: hours are 1 when the tax equals it, and the effort cost is measured against it.
+* The tax actually applied is tau_l_fixed (--ltax=fixed) or chosen by the government (--ltax=free).
+Scalars labor_phi    'elasticity of hours with respect to the net wage (Frisch, no income effect): --labor_elas / 100' /0/,
+        sw_labor     'switch: 1 = households choose their hours (labor_phi > 0), 0 = hours fixed at 1',
+        sw_ltax_free 'switch set below from --ltax: 1 = the government chooses the labour tax, 0 = fixed to tau_l_fixed',
+        tau_l_fixed  'labour tax rate used when --ltax=fixed (same for all deciles)' /%tau_l%/;
+labor_phi = %labor_elas% / 100;
+sw_labor  = 1$(labor_phi > 0);
+abort$(labor_phi > 0 and labor_phi < 0.1) "--labor_elas must be 0 (off) or at least 10 (phi >= 0.1): the leisure term has the exponent 1 + 1/phi";
+$ifthen "%ltax%"=="fixed"
+sw_ltax_free = 0;
+$elseif "%ltax%"=="free"
+sw_ltax_free = 1;
+$else
+$error Unknown value for --ltax. Use fixed or free.
+$endif
+
 * households are as patient as the planner (same rate as in the welfare function); can be set to a different value later
 time_pref_hh = time_pref;
 
@@ -278,15 +305,17 @@ Variables
         
         Y_PROD(t) 'gross output from Cobb-Douglas production in bln$, before climate policy',
         PASSTHROUGH(t) 'share of gross output left for wages and capital after the carbon cost (1 = no carbon cost)',     
-        WAGE(t) 'wage per unit of labour in bln$',
-        RK(t) 'return on capital per bln$ of capital (rental rate)',     
+        WAGE(t) 'wage per unit of labour (per hour worked, in efficiency units) in bln$',
+        HOURS(t,d) 'hours worked by decile d, relative to the baseline tax schedule (1 if labour supply is fixed)',
+        RK(t) 'return on capital per bln$ of capital (rental rate)',
         Y(t,d) 'final income of decile d in bln$ (share of gross output plus policy terms)',
-        C(t,d) 'consumption of decile d in bln$ (income minus its savings)',      #only consumption enters welfare
+        C(t,d) 'consumption of decile d in bln$ (income minus its savings)',      #the Euler equation and welfare use X (= C if labour supply is fixed)
+        X(t,d) 'consumption of decile d plus the free time it gains, in bln$ (GHH composite; welfare and Euler equation)',
         G(t) 'governmental fiscal balance in bln$',     #cash transfers = tax revenue + carbon revenue - CDR payments - non-cash spending
         TAX_PAID(t,d) 'capital and labour tax paid by decile d in bln$',
         CAGG(t) 'consumption aggregated over the deciles (inequality aversion iota) in bln$',
         TAU_K(t) 'capital tax rate',        #fixed to tau_k0 for now
-        TAU_L(t,d) 'labour tax rate of decile d',       #fixed to tau_l0(d) for now
+        TAU_L(t,d) 'labour tax rate of decile d',       #fixed to tau_l_fixed, or one rate chosen by the government (--ltax=free)
         TAX_REV(t) 'revenue from capital and labour taxes in bln$',
         GDP(t) 'total income of economy in bln$ = sum of decile incomes',       # 100 trillion $
         K(t) 'capital stock at the start of period t in bln$ (sum of the capital stocks of the deciles)',      #state variable
@@ -298,6 +327,7 @@ Variables
 
 ** BOUND variables
 C.lo(t,d) = 1e-6;       #consumption stays positive (it enters a fractional power in welfare)
+X.lo(t,d) = 1e-6;       #same for the composite X that is used in welfare and the Euler equation
 K.lo(t) = 1e-6;     #strictly positive, since K enters a fractional power
 Y_PROD.lo(t) = 1;   #gross output is about 1e5 bln$ at a solution; the bound only keeps the solver away from Y_PROD = 0, where eq_passthrough divides by it
 RK.lo(t) = 0;       #marginal product of capital is never negative at a solution; keeps the log of the gross return in eq_euler defined during the search
@@ -321,6 +351,8 @@ S_DEC.l(t,d) = delta * cap_share(d) * K0;
 * the Euler equation contains log(C): start from sensible incomes and consumption (only in euler mode, so planner mode is unchanged)
 Y.l(t,d)$(sw_euler or %nocarbon% = 1) = y0('1',d);
 C.l(t,d)$(sw_euler or %nocarbon% = 1) = y0('1',d) - delta * cap_share(d) * K0;
+X.l(t,d)$(sw_euler or %nocarbon% = 1) = C.l(t,d);
+HOURS.l(t,d) = 1;
 *
 Y_PROD.l(t) = sum(d, y0('1',d));
 GDP.l(t) = sum(d, y0('1',d));
@@ -339,7 +371,17 @@ TAU_K.fx(t)$(not sw_ktax_free) = tau_k0;
 TAU_K.lo(t)$(sw_ktax_free) = 0;
 TAU_K.up(t)$(sw_ktax_free) = 1;
 TAU_K.l(t) = tau_k0;
-TAU_L.fx(t,d) = tau_l0(d);      #labour tax stays fixed: without a labour-leisure choice it would not distort anything
+* labour tax: fixed to tau_l_fixed, or (--ltax=free) chosen by the government (one constant rate for all deciles and periods, see eq_tau_l_const).
+* Without labour supply (--labor_elas=0) it is a lump sum and a free rate would run to its upper bound; the bound 0.95 keeps the net wage positive.
+TAU_L.fx(t,d)$(not sw_ltax_free) = tau_l_fixed;
+TAU_L.lo(t,d)$(sw_ltax_free) = 0;
+TAU_L.up(t,d)$(sw_ltax_free) = 0.95;
+TAU_L.l(t,d) = tau_l_fixed;
+* hours: fixed to 1 without labour supply; otherwise bounds as in the reference model (PASSTHROUGH enters a fractional power, so it needs a floor)
+HOURS.fx(t,d)$(not sw_labor) = 1;
+HOURS.lo(t,d)$(sw_labor) = 1e-3;
+HOURS.up(t,d)$(sw_labor) = 3;
+PASSTHROUGH.lo(t)$(sw_labor) = 1e-3;
 
 Equations
         eq_capital_dec 'capital accumulation of decile d',
@@ -361,6 +403,10 @@ Equations
         eq_tax_revenue 'revenue from capital and labour taxes',
         eq_tax_paid 'tax paid by decile d',
         eq_tau_const 'free capital tax: same rate in every period',
+        eq_tau_l_const 'free labour tax: same rate in every period and for every decile',
+        eq_hours 'hours worked by decile d (labour supply decision, only if labor_elas > 0)',
+        eq_x 'composite of consumption and free time (only if labor_elas > 0)',
+        eq_x_off 'composite = consumption if labour supply is fixed',
         eq_cagg 'aggregation of the decile consumption within a period (power mean with exponent 1 - iota)',
         eq_cagg_log 'same for iota = 1 (geometric mean)',
         eq_gov_balance 'governmental balance',
@@ -391,12 +437,13 @@ eq_s_split(t,d)$(sw_planner).. S_DEC(t,d) =E= cap_share(d) * S(t);
 * euler mode (--savings=euler): every decile chooses its own savings S_DEC. A household that saves one unit in t gets back, in t+1, the
 * undepreciated unit plus the return on capital after tax: R(t+1) = 1 - delta + (1 - TAU_K) * RK + TAU_K * delta (the capital tax is
 * paid on the return net of depreciation, as in eq_decile_income). It saves until giving up one unit of consumption today is worth exactly
-* what R(t+1) units of consumption tomorrow are worth, discounted at time_pref_hh. For utility C^(1-eta_time)/(1-eta_time)
-* (as in eq_welfare) this gives, in logs: log C(t+1) - log C(t) = (log R(t+1) - log(1 + time_pref_hh)) / eta_time.
-* The household takes prices, taxes and transfers as given. Consumption C is the total of the decile (not per person), as in eq_welfare.
+* what R(t+1) units of consumption tomorrow are worth, discounted at time_pref_hh. For utility X^(1-eta_time)/(1-eta_time)
+* (as in eq_welfare) this gives, in logs: log X(t+1) - log X(t) = (log R(t+1) - log(1 + time_pref_hh)) / eta_time.
+* X is consumption plus the free time gained (X = C if labour supply is fixed; with GHH preferences the Euler equation holds for X).
+* The household takes prices, taxes and transfers as given. X is the total of the decile (not per person), as in eq_welfare.
 * The equation links t to t+1, so it is imposed up to the period euler_end years before the end; after that eq_s_pin applies.
 eq_euler(t,d)$(sw_euler and ord(t) <= card(t) - euler_end and not htm(d))..
-        log(C(t+1,d)) - log(C(t,d)) =E= (log(1 - delta + (1 - TAU_K(t+1)) * RK(t+1) + TAU_K(t+1) * delta) - log(1 + time_pref_hh)) / eta_time;
+        log(X(t+1,d)) - log(X(t,d)) =E= (log(1 - delta + (1 - TAU_K(t+1)) * RK(t+1) + TAU_K(t+1) * delta) - log(1 + time_pref_hh)) / eta_time;
 
 * in the last euler_end years (no future to plan for) every decile saves just enough to keep its capital growing with the population
 * (K_DEC(t+1) = (1 + pop_growth) * K_DEC(t), i.e. savings = (delta + pop_growth) * capital). Same idea as in the reference model,
@@ -416,15 +463,28 @@ eq_k_floor(t)$(sw_planner)..         K(t) =G= k_term * Y_PROD(t);      #gross ou
 * terminal condition: the stock left after the last period, K(T+1) = (1-delta)*K(T) + S(T), must be at least k_term * Y_PROD(T)
 eq_terminal$(sw_planner)..           sum(tlast, (1 - delta) * K(tlast) + S(tlast)) =G= k_term * sum(tlast, Y_PROD(tlast));
 
-** production (new): gross output from capital and labour
-eq_production(t)..      Y_PROD(t) =E= A * K(t)**alpha * L(t)**(1 - alpha);
+** LABOUR SUPPLY (--labor_elas): hours of decile d. GHH preferences (no income effect) with elasticity labor_phi give hours = [net wage / baseline net
+* wage]^phi. Hours react to the policy wedges only (the labour tax and the carbon cost through PASSTHROUGH), not to wage growth, and are 1 at the
+* baseline schedule tau_l0 without carbon cost. Same equation as in the reference model (there hours act only on the budget; here also on production).
+eq_hours(t,d)$(sw_labor)..  HOURS(t,d) =E= (PASSTHROUGH(t) * (1 - TAU_L(t,d)) / (1 - tau_l0(d)))**labor_phi;
+
+* Composite for welfare and Euler: consumption plus the free time gained. The effort cost of hours h is psi * h^(1+1/phi) / (1+1/phi); it is measured
+* against the baseline hours (h = 1), so X = C at the baseline schedule (the welfare level and the weights between deciles do not change with phi).
+* psi = (1 - tau_l0) * (pre-tax wage bill of decile d at one hour) makes h = 1 optimal at the baseline schedule. WAGE/PASSTHROUGH * L = (1 - alpha) * Y_PROD / Hbar.
+eq_x(t,d)$(sw_labor)..      X(t,d) =E= C(t,d) - (1 - tau_l0(d)) * (1 - alpha) * Y_PROD(t) * lab_share(d) / sum(dd, lab_share(dd) * HOURS(t,dd))
+                                               * (HOURS(t,d)**(1 + 1/labor_phi) - 1) / (1 + 1/labor_phi);
+eq_x_off(t,d)$(not sw_labor)..  X(t,d) =E= C(t,d);
+
+** production (new): gross output from capital and labour. Labour is measured in efficiency units: hours of decile d times its labour share
+* (at hours = 1 this is L, as before).
+eq_production(t)..      Y_PROD(t) =E= A * K(t)**alpha * (L(t) * sum(d, lab_share(d) * HOURS(t,d)))**(1 - alpha);
 
 ** FIRM: wage and return on capital
 * Firms pay labour and capital their marginal products. The carbon cost (abatement cost plus the carbon payments on residual
 * emissions) is paid out of output first, so only the share PASSTHROUGH of output is left for wages and capital.
-* Zero profit: WAGE * L + RK * K = PASSTHROUGH * Y_PROD = Y_PROD - carbon cost (checked in the report at the end).
+* Zero profit: WAGE * L * Hbar + RK * K = PASSTHROUGH * Y_PROD = Y_PROD - carbon cost (checked in the report at the end), Hbar = sum(d, lab_share * HOURS).
 eq_passthrough(t)..     PASSTHROUGH(t) =E= 1 - (P_EMI(t) * E_RES(t) + COST_EMI(t)) / Y_PROD(t);
-eq_wage(t)..            WAGE(t) =E= (1 - alpha) * Y_PROD(t) * PASSTHROUGH(t) / L(t);        #marginal product of labour, times pass-through
+eq_wage(t)..            WAGE(t) =E= (1 - alpha) * Y_PROD(t) * PASSTHROUGH(t) / (L(t) * sum(d, lab_share(d) * HOURS(t,d)));        #marginal product of labour, times pass-through
 eq_return_capital(t)..  RK(t)   =E= alpha * Y_PROD(t) * PASSTHROUGH(t) / K(t);              #marginal product of capital, times pass-through
 
 
@@ -432,7 +492,7 @@ eq_return_capital(t)..  RK(t)   =E= alpha * Y_PROD(t) * PASSTHROUGH(t) / K(t);  
 * The factor incomes are paid after the carbon cost, so decile d already carries dec_share(d) of it. The last correction term
 * gives decile d exactly w(t,d,'emi') of the carbon cost (regressive), as before (it sums to zero over deciles: both shares sum to 1).
 * Capital income from the capital stock K_DEC owned by decile d itself
-eq_decile_income(t,d).. Y(t,d) =E= (1 - TAU_L(t,d)) * WAGE(t) * L(t) * lab_share(d)             #wage income after labour tax
+eq_decile_income(t,d).. Y(t,d) =E= (1 - TAU_L(t,d)) * WAGE(t) * L(t) * lab_share(d) * HOURS(t,d)             #wage income after labour tax (hours worked times the wage per hour)
                                    + ((1 - TAU_K(t)) * RK(t) + TAU_K(t) * delta) * K_DEC(t,d)       #capital income after capital tax (net of depreciation allowance)
                                    - (P_EMI(t) * E_RES(t) + COST_EMI(t)) * (w(t,d,'emi') - dec_share(d))        #correction: carbon cost incidence differs from income share
                                    + (P_CDR(t) * E_CDR(t) - COST_CDR(t)) * w(t,d,'cdr')         #CDR profits are distributed to households
@@ -445,10 +505,13 @@ eq_consumption(t,d)..   C(t,d) =E= Y(t,d) - S_DEC(t,d);
 
 
 *** GOVERNMENT budget: tax revenue, plus carbon revenue, minus CDR payments, minus non-cash spending = cash transfers to households
-eq_tax_revenue(t)..     TAX_REV(t) =E= TAU_K(t) * (RK(t) - delta) * K(t) + sum(d, TAU_L(t,d) * WAGE(t) * L(t) * lab_share(d));
-eq_tax_paid(t,d)..      TAX_PAID(t,d) =E= TAU_K(t) * (RK(t) - delta) * K_DEC(t,d) + TAU_L(t,d) * WAGE(t) * L(t) * lab_share(d);
+eq_tax_revenue(t)..     TAX_REV(t) =E= TAU_K(t) * (RK(t) - delta) * K(t) + sum(d, TAU_L(t,d) * WAGE(t) * L(t) * lab_share(d) * HOURS(t,d));
+eq_tax_paid(t,d)..      TAX_PAID(t,d) =E= TAU_K(t) * (RK(t) - delta) * K_DEC(t,d) + TAU_L(t,d) * WAGE(t) * L(t) * lab_share(d) * HOURS(t,d);
 * free capital tax: the government chooses one rate that holds in all periods (as in the reference model, ktax_path = const)
 eq_tau_const(t)$(sw_ktax_free and ord(t) > 1)..  TAU_K(t) =E= TAU_K('1');
+* free labour tax: one flat rate for all deciles and periods (a rate that differs by decile, e.g. the measured progressive schedule, can later be
+* a multiplier on the tau_l0(d) shape, as in the reference model)
+eq_tau_l_const(t,d)$(sw_ltax_free and (ord(t) > 1 or ord(d) > 1))..  TAU_L(t,d) =E= TAU_L('1','d1');
 eq_gov_balance(t)..     G(t) =E= TAX_REV(t) + P_EMI(t) * E_RES(t) - P_CDR(t) * E_CDR(t) - g_noncash(t);     #government collects taxes and carbon payments, pays CDR providers and non-cash spending, the rest is transferred
 eq_total_income(t)..    GDP(t) =E= sum(d, Y(t,d));      #Y = sum of the decile incomes
 
@@ -476,11 +539,12 @@ eq_price_cdr(t)..       P_CDR(t) =E= MC_CDR(t);
 
 *** OBJECTIVE function
 * Two curvatures (as in the reference model): iota = inequality aversion between deciles within a period, eta_time = curvature across time.
-* Step 1: consumption of the deciles is aggregated with equal weights, CAGG = (mean over d of C^(1-iota))^(1/(1-iota)) (c_scale only for numerical scaling).
+* Step 1: consumption of the deciles is aggregated with equal weights, CAGG = (mean over d of X^(1-iota))^(1/(1-iota)) (c_scale only for numerical scaling).
+*         X is consumption plus the free time gained (X = C if labour supply is fixed, i.e. --labor_elas=0).
 *         iota = 0: plain sum (no concern for who consumes), iota = 1: geometric mean, iota -> infinity: the poorest decile counts only.
 * Step 2: the aggregate is discounted over time with curvature eta_time. For iota = eta_time this is the same as the old welfare (a CRRA sum over t and d, up to a constant).
-eq_cagg(t)$(not sw_logwelf)..   CAGG(t) =E= c_scale * (sum(d, (C(t,d) / c_scale)**(1-iota)) / card(d))**(1 / (1-iota));
-eq_cagg_log(t)$(sw_logwelf)..   CAGG(t) =E= c_scale * exp(sum(d, log(C(t,d) / c_scale)) / card(d));
+eq_cagg(t)$(not sw_logwelf)..   CAGG(t) =E= c_scale * (sum(d, (X(t,d) / c_scale)**(1-iota)) / card(d))**(1 / (1-iota));
+eq_cagg_log(t)$(sw_logwelf)..   CAGG(t) =E= c_scale * exp(sum(d, log(X(t,d) / c_scale)) / card(d));
 eq_welfare..            WELFARE =E= sum(t, (CAGG(t)**(1-eta_time) / (1-eta_time) - 1) * (1 / ((1 + time_pref)**(year(t) - t0))));
 
 
@@ -505,7 +569,7 @@ rep(t,'WAGE')        = WAGE.l(t);        #new (step 1)
 rep(t,'RK')          = RK.l(t);
 rep(t,'PASSTHROUGH') = PASSTHROUGH.l(t);
 * checks (new, step 1): both should be zero (up to solver tolerance) in every period
-rep(t,'profit')    = Y_PROD.l(t) - WAGE.l(t) * L(t) - RK.l(t) * K.l(t) - (P_EMI.l(t) * E_RES.l(t) + COST_EMI.l(t));      #zero-profit condition of the firm
+rep(t,'profit')    = Y_PROD.l(t) - WAGE.l(t) * L(t) * sum(d, lab_share(d) * HOURS.l(t,d)) - RK.l(t) * K.l(t) - (P_EMI.l(t) * E_RES.l(t) + COST_EMI.l(t));      #zero-profit condition of the firm
 rep(t,'TAX_REV')   = TAX_REV.l(t);
 rep(t,'G')         = G.l(t);
 rep(t,'gdp_check') = GDP.l(t) - (Y_PROD.l(t) - (P_EMI.l(t) * E_RES.l(t) + COST_EMI.l(t)) - TAX_REV.l(t) + (P_CDR.l(t) * E_CDR.l(t) - COST_CDR.l(t)) + G.l(t));       #sum of decile incomes = output - carbon cost - taxes + CDR profit + transfer
@@ -520,9 +584,11 @@ Parameter rep_dec(t,d,*) 'capital, savings and saving rate by decile (money in b
 rep_dec(t,d,'K_DEC')    = K_DEC.l(t,d);
 rep_dec(t,d,'S_DEC')    = S_DEC.l(t,d);
 rep_dec(t,d,'sav_rate') = S_DEC.l(t,d) / Y.l(t,d);
+rep_dec(t,d,'HOURS')    = HOURS.l(t,d);
+rep_dec(t,d,'X')        = X.l(t,d);
 * residual of the Euler equation (zero where the equation is imposed, i.e. in euler mode up to euler_end years before the end)
 rep_dec(t,d,'euler_resid')$(sw_euler and ord(t) <= card(t) - euler_end and not htm(d))
-        = log(C.l(t+1,d)) - log(C.l(t,d))
+        = log(X.l(t+1,d)) - log(X.l(t,d))
           - (log(1 - delta + (1 - TAU_K.l(t+1)) * RK.l(t+1) + TAU_K.l(t+1) * delta) - log(1 + time_pref_hh)) / eta_time;
 display rep_dec;
 
@@ -544,7 +610,7 @@ sm_mod = cdr_inequality.modelstat;
 sm_sol = cdr_inequality.solvestat;
 Set smk 'names of the summary numbers' / modelstat, solvestat, welfare, iota, eta_time, tau_k, tau_k_max, tau_k_min,
         K_1, K_26, K_75, K_100, GDP_1, GDP_26, GDP_75, GDP_100, growth_gdp, growth_pc, KY_26, KY_75, savrate_26, savrate_75, sav_avg,
-        RK_26, G_sum, G_min, TAXREV_26, C_d1_26, C_d2_26, C_d3_26, C_d1_75, C_d2_75, C_d3_75, Sdec_min, Sd1_min, Sd2_min, htm_n, s_htm_d1,
+        RK_26, G_sum, G_min, TAXREV_26, C_d1_26, C_d2_26, C_d3_26, C_d1_75, C_d2_75, C_d3_75, Sdec_min, Sd1_min, Sd2_min, htm_n, s_htm_d1, tau_l, labor_phi, H_d1_75, H_d3_75, Hbar_75,
         E_total, MIU_max, PEMI_max, chk_profit, chk_gdp, chk_resource, chk_euler /;
 Parameters sm(smk) 'summary numbers of the run (decile columns assume ndec = 3)';
 sm('modelstat')   = sm_mod;
@@ -585,6 +651,11 @@ sm('Sd1_min')     = smin(t, sum(d$(ord(d) = 1), S_DEC.l(t,d) / Y.l(t,d)));      
 sm('Sd2_min')     = smin(t, sum(d$(ord(d) = 2), S_DEC.l(t,d) / Y.l(t,d)));
 sm('htm_n')       = card(htm);
 sm('s_htm_d1')    = sum(d$(ord(d) = 1), s_htm(d));      #saving rate of decile 1 under the rule (also shown if the rule is off)
+sm('tau_l')       = sum(d$(ord(d) = 1), TAU_L.l('1',d));      #labour tax (the same for all deciles)
+sm('labor_phi')   = labor_phi;
+sm('H_d1_75')     = sum(d$(ord(d) = 1), HOURS.l('75',d));      #hours of decile 1 and 3 in period 75 (1 = baseline)
+sm('H_d3_75')     = sum(d$(ord(d) = 3), HOURS.l('75',d));
+sm('Hbar_75')     = sum(d, lab_share(d) * HOURS.l('75',d));      #labour in efficiency units relative to L
 sm('E_total')     = sum(trep, E.l(trep));
 sm('MIU_max')     = smax(trep, MIU.l(trep));
 sm('PEMI_max')    = smax(trep, P_EMI.l(trep));

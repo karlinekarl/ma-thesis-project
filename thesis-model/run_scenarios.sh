@@ -1,6 +1,7 @@
 #!/bin/bash
 # Scenario driver for the fiscal sanity checks (meeting 2026-11-11).
-# Usage: [HORIZON=200] [HTM_N=0] [HTM_KAPPA=40] OUT=/path/to/output_dir ./run_scenarios.sh [A|B|all]   (all = A and B; households cannot borrow in any of them)
+# Usage: [HORIZON=200] [HTM_N=0] [HTM_KAPPA=40] [LABOR_ELAS=50] OUT=/path/to/output_dir ./run_scenarios.sh [A|B|L|all]
+#   (all = A and B; L = labour tax runs C and D, see below; households cannot borrow in any of them)
 #   A: grid of fixed capital taxes (tax 0, 0.1, ..., 1), as a check that the tax distorts
 #   B: free capital tax, grid of inequality aversion iota, for neutral and equal redistribution (with and without capital skew)
 # Every run writes summary_<runid>.csv in $OUT; at the end all rows are collected in $OUT/all_runs.csv.
@@ -45,6 +46,27 @@ if [[ $WHICH == B || $WHICH == all ]]; then
     for cs in 0 0.5; do
       for iota in 0 0.05 0.1 0.2 0.3 0.5 0.8 0.99 1.2 1.45 2 3 5; do
         echo "B_${rec}_cs${cs}_iota${iota} --ktax=free --iota=$iota --taxrec=$rec --capskew=$cs" >> "$list"
+      done
+    done
+  done
+fi
+# Labour tax runs (WHICH = L, not part of "all"; capital tax fixed at 0, households choose hours with elasticity LABOR_ELAS/100):
+#   C: grid of fixed labour taxes (0, 0.1, ..., 0.9) for neutral and equal redistribution; control Cc: no labour supply (lump sum)
+#   D: free labour tax, grid of inequality aversion iota, neutral and equal redistribution (with and without capital skew)
+LABOR_ELAS=${LABOR_ELAS:-50}
+if [[ $WHICH == L ]]; then
+  for rec in neutral equal; do
+    for tau in 0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9; do
+      echo "C_${rec}_cs0_tau${tau} --ltax=fixed --tau_l=$tau --taxrec=$rec --labor_elas=$LABOR_ELAS" >> "$list"
+    done
+  done
+  for tau in 0 0.3 0.6; do
+    echo "Cc_neutral_cs0_tau${tau} --ltax=fixed --tau_l=$tau --taxrec=neutral --labor_elas=0" >> "$list"
+  done
+  for rec in neutral equal; do
+    for cs in 0 0.5; do
+      for iota in 0 0.05 0.1 0.2 0.3 0.5 0.8 0.99 1.2 1.45 2 3 5; do
+        echo "D_${rec}_cs${cs}_iota${iota} --ltax=free --iota=$iota --taxrec=$rec --capskew=$cs --labor_elas=$LABOR_ELAS" >> "$list"
       done
     done
   done
