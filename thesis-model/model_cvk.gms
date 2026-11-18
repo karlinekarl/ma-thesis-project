@@ -40,6 +40,11 @@ $if not set savings $set savings planner
 *                     capital tax even with nothing to redistribute. Using a longer model horizon (e.g. 150) moves this end effect
 *                     out of the first 100 periods, which are the ones reported (set trep) and used in the summary file.
 * --borrow=0|1       1: deciles may borrow (negative savings and negative capital). Default 0. Diagnostic for the no-borrowing corner
+* --htm_n=<k>       the k poorest deciles do not choose their savings (Euler equation) but follow a fixed rule of thumb: they save the share s_htm
+*                   of their income (default k = 0: off). Only in euler mode. Same idea as the hand-to-mouth deciles of the reference model.
+* --htm_kappa=<x>   saving rate of a rule-of-thumb decile = x percent of the balanced-growth saving rate (delta + pop_growth) * K0 / Y0
+*                   (default 40, as in the reference model). The same x for every rule-of-thumb decile, unless a decile has its own value:
+* --htm_kappa_d1=<x>, --htm_kappa_d2=<x>, --htm_kappa_d3=<x>   own x for decile 1, 2 or 3 (add a line below for more deciles)
 * --runid=<name>    name of the output files (default results)
 $if not set tau_k $set tau_k 0
 $if not set ktax $set ktax fixed
@@ -51,6 +56,8 @@ $if not set carbon_budget $set carbon_budget 1000
 $if not set euler_end $set euler_end 25
 $if not set nocarbon $set nocarbon 0
 $if not set borrow $set borrow 0
+$if not set htm_n $set htm_n 0
+$if not set htm_kappa $set htm_kappa 40
 $if not set horizon $set horizon 100
 $if not set runid $set runid results
 
@@ -69,6 +76,10 @@ trep(t) = yes$(ord(t) <= 100);
 
 ** decile alias
 Alias   (d,dd);
+
+** rule-of-thumb deciles (--htm_n): the htm_n poorest deciles follow a fixed saving rule (set from the switch; empty by default)
+Set htm(d) 'deciles that follow the fixed saving rule instead of the Euler equation';
+htm(d) = yes$(ord(d) <= %htm_n%);
 
 *** PARAMETERS
 Scalars t0 'initial year' /2025/,
@@ -239,6 +250,17 @@ $else
 $error Unknown value for --savings. Use planner or euler.
 $endif
 
+* saving rate of every rule-of-thumb decile: htm_kappa(d) percent of the saving rate on a balanced growth path (K/Y = k_y0).
+* htm_kappa(d) is --htm_kappa for all deciles; a decile can get its own value with --htm_kappa_d<k>. Only used for deciles in htm.
+Parameters htm_kappa(d) 'saving rate of a rule-of-thumb decile in percent of the balanced-growth saving rate',
+           s_htm(d)     'saving rate (share of income) of decile d if it follows the rule of thumb';
+htm_kappa(d) = %htm_kappa%;
+$if set htm_kappa_d1 htm_kappa(d)$(ord(d) = 1) = %htm_kappa_d1%;
+$if set htm_kappa_d2 htm_kappa(d)$(ord(d) = 2) = %htm_kappa_d2%;
+$if set htm_kappa_d3 htm_kappa(d)$(ord(d) = 3) = %htm_kappa_d3%;
+s_htm(d) = htm_kappa(d) / 100 * (delta + pop_growth) * K0 / sum(dd, y0('1',dd));
+abort$(card(htm) > 0 and not sw_euler) "--htm_n needs --savings=euler (in planner mode the planner chooses the savings)";
+
 * households are as patient as the planner (same rate as in the welfare function); can be set to a different value later
 time_pref_hh = time_pref;
 
@@ -324,6 +346,7 @@ Equations
         eq_s_split 'planner mode: savings of decile d = capital share of d times total savings',
         eq_euler 'euler mode: Euler equation of decile d (consumption growth follows the after-tax return on capital)',
         eq_s_pin 'euler mode: savings of decile d in the last years of the horizon',
+        eq_s_htm 'euler mode: rule-of-thumb deciles save a fixed share of their income',
         eq_invest_cap 'investment cannot exceed output',
         eq_terminal 'terminal condition on capital',
         eq_k_floor 'minimum capital-output ratio in every period',
@@ -370,13 +393,18 @@ eq_s_split(t,d)$(sw_planner).. S_DEC(t,d) =E= cap_share(d) * S(t);
 * (as in eq_welfare) this gives, in logs: log C(t+1) - log C(t) = (log R(t+1) - log(1 + time_pref_hh)) / eta_time.
 * The household takes prices, taxes and transfers as given. Consumption C is the total of the decile (not per person), as in eq_welfare.
 * The equation links t to t+1, so it is imposed up to the period euler_end years before the end; after that eq_s_pin applies.
-eq_euler(t,d)$(sw_euler and ord(t) <= card(t) - euler_end)..
+eq_euler(t,d)$(sw_euler and ord(t) <= card(t) - euler_end and not htm(d))..
         log(C(t+1,d)) - log(C(t,d)) =E= (log(1 - delta + (1 - TAU_K(t+1)) * RK(t+1) + TAU_K(t+1) * delta) - log(1 + time_pref_hh)) / eta_time;
 
 * in the last euler_end years (no future to plan for) every decile saves just enough to keep its capital growing with the population
 * (K_DEC(t+1) = (1 + pop_growth) * K_DEC(t), i.e. savings = (delta + pop_growth) * capital). Same idea as in the reference model,
 * where the saving rate is pinned to a long-run rate in the last 25 years. Replaces eq_k_floor and eq_terminal of the planner.
-eq_s_pin(t,d)$(sw_euler and ord(t) > card(t) - euler_end).. S_DEC(t,d) =E= (delta + pop_growth) * K_DEC(t,d);
+eq_s_pin(t,d)$(sw_euler and ord(t) > card(t) - euler_end and not htm(d)).. S_DEC(t,d) =E= (delta + pop_growth) * K_DEC(t,d);
+
+* rule-of-thumb deciles (--htm_n): they do not follow the Euler equation or the end-of-horizon rule, they save a fixed share of their income
+* in every period (S_DEC is in bln$, so this is an equation; in the reference model the saving rate S is fixed). The capital they build with
+* it follows eq_capital_dec as for everybody else.
+eq_s_htm(t,d)$(sw_euler and htm(d)).. S_DEC(t,d) =E= s_htm(d) * Y(t,d);
 
 eq_invest_cap(t)$(sw_planner)..      S(t) =L= GDP(t);        #0 <= S <= Y (in euler mode C > 0 does this for every decile)
 
@@ -491,7 +519,7 @@ rep_dec(t,d,'K_DEC')    = K_DEC.l(t,d);
 rep_dec(t,d,'S_DEC')    = S_DEC.l(t,d);
 rep_dec(t,d,'sav_rate') = S_DEC.l(t,d) / Y.l(t,d);
 * residual of the Euler equation (zero where the equation is imposed, i.e. in euler mode up to euler_end years before the end)
-rep_dec(t,d,'euler_resid')$(sw_euler and ord(t) <= card(t) - euler_end)
+rep_dec(t,d,'euler_resid')$(sw_euler and ord(t) <= card(t) - euler_end and not htm(d))
         = log(C.l(t+1,d)) - log(C.l(t,d))
           - (log(1 - delta + (1 - TAU_K.l(t+1)) * RK.l(t+1) + TAU_K.l(t+1) * delta) - log(1 + time_pref_hh)) / eta_time;
 display rep_dec;
@@ -514,7 +542,7 @@ sm_mod = cdr_inequality.modelstat;
 sm_sol = cdr_inequality.solvestat;
 Set smk 'names of the summary numbers' / modelstat, solvestat, welfare, iota, eta_time, tau_k, tau_k_max, tau_k_min,
         K_1, K_26, K_75, K_100, GDP_1, GDP_26, GDP_75, GDP_100, growth_gdp, growth_pc, KY_26, KY_75, savrate_26, savrate_75, sav_avg,
-        RK_26, G_sum, G_min, TAXREV_26, C_d1_26, C_d2_26, C_d3_26, C_d1_75, C_d2_75, C_d3_75, Sdec_min,
+        RK_26, G_sum, G_min, TAXREV_26, C_d1_26, C_d2_26, C_d3_26, C_d1_75, C_d2_75, C_d3_75, Sdec_min, Sd1_min, Sd2_min, htm_n, s_htm_d1,
         E_total, MIU_max, PEMI_max, chk_profit, chk_gdp, chk_resource, chk_euler /;
 Parameters sm(smk) 'summary numbers of the run (decile columns assume ndec = 3)';
 sm('modelstat')   = sm_mod;
@@ -551,6 +579,10 @@ sm('C_d1_75')     = sum(d$(ord(d) = 1), C.l('75',d));
 sm('C_d2_75')     = sum(d$(ord(d) = 2), C.l('75',d));
 sm('C_d3_75')     = sum(d$(ord(d) = 3), C.l('75',d));
 sm('Sdec_min')    = smin((t,d), S_DEC.l(t,d) / Y.l(t,d));      #lowest saving rate of any decile in any period: close to 0 means the no-borrowing bound S_DEC >= 0 binds
+sm('Sd1_min')     = smin(t, sum(d$(ord(d) = 1), S_DEC.l(t,d) / Y.l(t,d)));      #same for decile 1 and 2 separately: which group sits at the zero-saving bound?
+sm('Sd2_min')     = smin(t, sum(d$(ord(d) = 2), S_DEC.l(t,d) / Y.l(t,d)));
+sm('htm_n')       = card(htm);
+sm('s_htm_d1')    = sum(d$(ord(d) = 1), s_htm(d));      #saving rate of decile 1 under the rule (also shown if the rule is off)
 sm('E_total')     = sum(trep, E.l(trep));
 sm('MIU_max')     = smax(trep, MIU.l(trep));
 sm('PEMI_max')    = smax(trep, P_EMI.l(trep));

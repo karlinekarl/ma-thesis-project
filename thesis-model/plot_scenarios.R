@@ -1,5 +1,5 @@
 # Plots for the fiscal sanity checks (meeting 2026-11-11). Reads all_runs.csv written by run_scenarios.sh.
-# Usage: Rscript plot_scenarios.R <output_dir>   (the same directory as OUT in run_scenarios.sh)
+# Usage: Rscript plot_scenarios.R <output_dir> [<compare_dir> [<label_main> [<label_cmp>]]]   (output_dir = OUT in run_scenarios.sh)
 library(ggplot2)
 out <- commandArgs(trailingOnly = TRUE)[1]
 d <- read.csv(file.path(out, "all_runs.csv"))
@@ -41,13 +41,16 @@ f2 <- ggplot(b, aes(par, tau_k, colour = rec)) + geom_line() + geom_point(size =
        subtitle = "each point is one run; no climate policy; intertemporal curvature eta fixed at 1.45")
 # optional 2nd argument: results of an earlier run with a shorter model horizon, drawn as dashed lines for comparison
 cmp_dir <- commandArgs(trailingOnly = TRUE)[2]
+# optional 3rd and 4th argument: legend text for the main results and for the comparison (defaults: the horizon comparison)
+label_main <- ifelse(is.na(commandArgs(trailingOnly = TRUE)[3]), "model horizon 200 periods", commandArgs(trailingOnly = TRUE)[3])
+label_cmp  <- ifelse(is.na(commandArgs(trailingOnly = TRUE)[4]), "horizon 100 (end-of-horizon effect)", commandArgs(trailingOnly = TRUE)[4])
 if (!is.na(cmp_dir)) {
   o <- read.csv(file.path(cmp_dir, "all_runs.csv")); po <- do.call(rbind, strsplit(o$runid, "_"))
   o$run <- po[, 1]; o$rec <- factor(po[, 2], levels = c("neutral", "equal"), labels = levels(d$rec))
   o$skew <- factor(sub("^cs", "", po[, 3]), levels = c("0", "0.5"), labels = levels(d$skew)); o$par <- as.numeric(sub("^iota", "", po[, 4]))
   o <- o[o$run == "B" & o$modelstat == 2, ]
   f2 <- f2 + geom_line(data = o, linetype = "dashed", alpha = 0.55) +
-    labs(subtitle = "solid: model horizon 200 periods; dashed: horizon 100 (end-of-horizon effect, see text). Each point is one run; eta fixed at 1.45")
+    labs(subtitle = paste0("solid: ", label_main, "; dashed: ", label_cmp, ". Each point is one run; eta fixed at 1.45"))
 }
 ggsave(file.path(out, "fig2_tax_vs_iota.png"), f2, width = 10, height = 4, dpi = 150)
 

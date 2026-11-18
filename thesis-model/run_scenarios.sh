@@ -1,6 +1,6 @@
 #!/bin/bash
 # Scenario driver for the fiscal sanity checks (meeting 2026-11-11).
-# Usage: [HORIZON=200] OUT=/path/to/output_dir ./run_scenarios.sh [A|B|all]   (all = A and B; households cannot borrow in any of them)
+# Usage: [HORIZON=200] [HTM_N=0] [HTM_KAPPA=40] OUT=/path/to/output_dir ./run_scenarios.sh [A|B|all]   (all = A and B; households cannot borrow in any of them)
 #   A: grid of fixed capital taxes (tax 0, 0.1, ..., 1), as a check that the tax distorts
 #   B: free capital tax, grid of inequality aversion iota, for neutral and equal redistribution (with and without capital skew)
 # Every run writes summary_<runid>.csv in $OUT; at the end all rows are collected in $OUT/all_runs.csv.
@@ -18,7 +18,11 @@ mkdir -p "$OUT"
 # capital tax stays outside the reported window. With 100 periods the government chooses a tax of about 0.175 even with nothing
 # to redistribute; with 150 a small rest (0.07) remains in some cases; from 200 it is 0 (tested up to 300). HORIZON=100 = old setup.
 HORIZON=${HORIZON:-200}
-COMMON="--savings=euler --nocarbon=1 --carbon_budget=1e6 --horizon=$HORIZON"
+# HTM_N = number of poorest deciles that follow the fixed saving rule instead of the Euler equation (default 0 = all deciles choose);
+# HTM_KAPPA = their saving rate in % of the balanced-growth rate (default 40, see model_cvk.gms)
+HTM_N=${HTM_N:-0}
+HTM_KAPPA=${HTM_KAPPA:-40}
+COMMON="--savings=euler --nocarbon=1 --carbon_budget=1e6 --horizon=$HORIZON --htm_n=$HTM_N --htm_kappa=$HTM_KAPPA"
 list=$OUT/joblist.txt
 : > "$list"
 
@@ -33,7 +37,7 @@ if [[ $WHICH == A || $WHICH == all ]]; then
   done
   # control: planner chooses savings, the tax cannot distort
   for tau in 0 0.2 0.5; do
-    echo "Apl_neutral_cs0_tau${tau} --savings=planner --ktax=fixed --tau_k=$tau --taxrec=neutral" >> "$list"
+    echo "Apl_neutral_cs0_tau${tau} --savings=planner --htm_n=0 --ktax=fixed --tau_k=$tau --taxrec=neutral" >> "$list"
   done
 fi
 if [[ $WHICH == B || $WHICH == all ]]; then
