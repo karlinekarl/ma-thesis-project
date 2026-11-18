@@ -1,0 +1,75 @@
+C_neutral_cs0_tau0 --ltax=fixed --tau_l=0 --taxrec=neutral --labor_elas=50
+C_neutral_cs0_tau0.1 --ltax=fixed --tau_l=0.1 --taxrec=neutral --labor_elas=50
+C_neutral_cs0_tau0.2 --ltax=fixed --tau_l=0.2 --taxrec=neutral --labor_elas=50
+C_neutral_cs0_tau0.3 --ltax=fixed --tau_l=0.3 --taxrec=neutral --labor_elas=50
+C_neutral_cs0_tau0.4 --ltax=fixed --tau_l=0.4 --taxrec=neutral --labor_elas=50
+C_neutral_cs0_tau0.5 --ltax=fixed --tau_l=0.5 --taxrec=neutral --labor_elas=50
+C_neutral_cs0_tau0.6 --ltax=fixed --tau_l=0.6 --taxrec=neutral --labor_elas=50
+C_neutral_cs0_tau0.7 --ltax=fixed --tau_l=0.7 --taxrec=neutral --labor_elas=50
+C_neutral_cs0_tau0.8 --ltax=fixed --tau_l=0.8 --taxrec=neutral --labor_elas=50
+C_neutral_cs0_tau0.9 --ltax=fixed --tau_l=0.9 --taxrec=neutral --labor_elas=50
+C_equal_cs0_tau0 --ltax=fixed --tau_l=0 --taxrec=equal --labor_elas=50
+C_equal_cs0_tau0.1 --ltax=fixed --tau_l=0.1 --taxrec=equal --labor_elas=50
+C_equal_cs0_tau0.2 --ltax=fixed --tau_l=0.2 --taxrec=equal --labor_elas=50
+C_equal_cs0_tau0.3 --ltax=fixed --tau_l=0.3 --taxrec=equal --labor_elas=50
+C_equal_cs0_tau0.4 --ltax=fixed --tau_l=0.4 --taxrec=equal --labor_elas=50
+C_equal_cs0_tau0.5 --ltax=fixed --tau_l=0.5 --taxrec=equal --labor_elas=50
+C_equal_cs0_tau0.6 --ltax=fixed --tau_l=0.6 --taxrec=equal --labor_elas=50
+C_equal_cs0_tau0.7 --ltax=fixed --tau_l=0.7 --taxrec=equal --labor_elas=50
+C_equal_cs0_tau0.8 --ltax=fixed --tau_l=0.8 --taxrec=equal --labor_elas=50
+C_equal_cs0_tau0.9 --ltax=fixed --tau_l=0.9 --taxrec=equal --labor_elas=50
+Cc_neutral_cs0_tau0 --ltax=fixed --tau_l=0 --taxrec=neutral --labor_elas=0
+Cc_neutral_cs0_tau0.3 --ltax=fixed --tau_l=0.3 --taxrec=neutral --labor_elas=0
+Cc_neutral_cs0_tau0.6 --ltax=fixed --tau_l=0.6 --taxrec=neutral --labor_elas=0
+D_neutral_cs0_iota0 --ltax=free --iota=0 --taxrec=neutral --capskew=0 --labor_elas=50
+D_neutral_cs0_iota0.05 --ltax=free --iota=0.05 --taxrec=neutral --capskew=0 --labor_elas=50
+D_neutral_cs0_iota0.1 --ltax=free --iota=0.1 --taxrec=neutral --capskew=0 --labor_elas=50
+D_neutral_cs0_iota0.2 --ltax=free --iota=0.2 --taxrec=neutral --capskew=0 --labor_elas=50
+D_neutral_cs0_iota0.3 --ltax=free --iota=0.3 --taxrec=neutral --capskew=0 --labor_elas=50
+D_neutral_cs0_iota0.5 --ltax=free --iota=0.5 --taxrec=neutral --capskew=0 --labor_elas=50
+D_neutral_cs0_iota0.8 --ltax=free --iota=0.8 --taxrec=neutral --capskew=0 --labor_elas=50
+D_neutral_cs0_iota0.99 --ltax=free --iota=0.99 --taxrec=neutral --capskew=0 --labor_elas=50
+D_neutral_cs0_iota1.2 --ltax=free --iota=1.2 --taxrec=neutral --capskew=0 --labor_elas=50
+D_neutral_cs0_iota1.45 --ltax=free --iota=1.45 --taxrec=neutral --capskew=0 --labor_elas=50
+D_neutral_cs0_iota2 --ltax=free --iota=2 --taxrec=neutral --capskew=0 --labor_elas=50
+D_neutral_cs0_iota3 --ltax=free --iota=3 --taxrec=neutral --capskew=0 --labor_elas=50
+D_neutral_cs0_iota5 --ltax=free --iota=5 --taxrec=neutral --capskew=0 --labor_elas=50
+D_neutral_cs0.5_iota0 --ltax=free --iota=0 --taxrec=neutral --capskew=0.5 --labor_elas=50
+D_neutral_cs0.5_iota0.05 --ltax=free --iota=0.05 --taxrec=neutral --capskew=0.5 --labor_elas=50
+D_neutral_cs0.5_iota0.1 --ltax=free --iota=0.1 --taxrec=neutral --capskew=0.5 --labor_elas=50
+D_neutral_cs0.5_iota0.2 --ltax=free --iota=0.2 --taxrec=neutral --capskew=0.5 --labor_elas=50
+D_neutral_cs0.5_iota0.3 --ltax=free --iota=0.3 --taxrec=neutral --capskew=0.5 --labor_elas=50
+D_neutral_cs0.5_iota0.5 --ltax=free --iota=0.5 --taxrec=neutral --capskew=0.5 --labor_elas=50
+D_neutral_cs0.5_iota0.8 --ltax=free --iota=0.8 --taxrec=neutral --capskew=0.5 --labor_elas=50
+D_neutral_cs0.5_iota0.99 --ltax=free --iota=0.99 --taxrec=neutral --capskew=0.5 --labor_elas=50
+D_neutral_cs0.5_iota1.2 --ltax=free --iota=1.2 --taxrec=neutral --capskew=0.5 --labor_elas=50
+D_neutral_cs0.5_iota1.45 --ltax=free --iota=1.45 --taxrec=neutral --capskew=0.5 --labor_elas=50
+D_neutral_cs0.5_iota2 --ltax=free --iota=2 --taxrec=neutral --capskew=0.5 --labor_elas=50
+D_neutral_cs0.5_iota3 --ltax=free --iota=3 --taxrec=neutral --capskew=0.5 --labor_elas=50
+D_neutral_cs0.5_iota5 --ltax=free --iota=5 --taxrec=neutral --capskew=0.5 --labor_elas=50
+D_equal_cs0_iota0 --ltax=free --iota=0 --taxrec=equal --capskew=0 --labor_elas=50
+D_equal_cs0_iota0.05 --ltax=free --iota=0.05 --taxrec=equal --capskew=0 --labor_elas=50
+D_equal_cs0_iota0.1 --ltax=free --iota=0.1 --taxrec=equal --capskew=0 --labor_elas=50
+D_equal_cs0_iota0.2 --ltax=free --iota=0.2 --taxrec=equal --capskew=0 --labor_elas=50
+D_equal_cs0_iota0.3 --ltax=free --iota=0.3 --taxrec=equal --capskew=0 --labor_elas=50
+D_equal_cs0_iota0.5 --ltax=free --iota=0.5 --taxrec=equal --capskew=0 --labor_elas=50
+D_equal_cs0_iota0.8 --ltax=free --iota=0.8 --taxrec=equal --capskew=0 --labor_elas=50
+D_equal_cs0_iota0.99 --ltax=free --iota=0.99 --taxrec=equal --capskew=0 --labor_elas=50
+D_equal_cs0_iota1.2 --ltax=free --iota=1.2 --taxrec=equal --capskew=0 --labor_elas=50
+D_equal_cs0_iota1.45 --ltax=free --iota=1.45 --taxrec=equal --capskew=0 --labor_elas=50
+D_equal_cs0_iota2 --ltax=free --iota=2 --taxrec=equal --capskew=0 --labor_elas=50
+D_equal_cs0_iota3 --ltax=free --iota=3 --taxrec=equal --capskew=0 --labor_elas=50
+D_equal_cs0_iota5 --ltax=free --iota=5 --taxrec=equal --capskew=0 --labor_elas=50
+D_equal_cs0.5_iota0 --ltax=free --iota=0 --taxrec=equal --capskew=0.5 --labor_elas=50
+D_equal_cs0.5_iota0.05 --ltax=free --iota=0.05 --taxrec=equal --capskew=0.5 --labor_elas=50
+D_equal_cs0.5_iota0.1 --ltax=free --iota=0.1 --taxrec=equal --capskew=0.5 --labor_elas=50
+D_equal_cs0.5_iota0.2 --ltax=free --iota=0.2 --taxrec=equal --capskew=0.5 --labor_elas=50
+D_equal_cs0.5_iota0.3 --ltax=free --iota=0.3 --taxrec=equal --capskew=0.5 --labor_elas=50
+D_equal_cs0.5_iota0.5 --ltax=free --iota=0.5 --taxrec=equal --capskew=0.5 --labor_elas=50
+D_equal_cs0.5_iota0.8 --ltax=free --iota=0.8 --taxrec=equal --capskew=0.5 --labor_elas=50
+D_equal_cs0.5_iota0.99 --ltax=free --iota=0.99 --taxrec=equal --capskew=0.5 --labor_elas=50
+D_equal_cs0.5_iota1.2 --ltax=free --iota=1.2 --taxrec=equal --capskew=0.5 --labor_elas=50
+D_equal_cs0.5_iota1.45 --ltax=free --iota=1.45 --taxrec=equal --capskew=0.5 --labor_elas=50
+D_equal_cs0.5_iota2 --ltax=free --iota=2 --taxrec=equal --capskew=0.5 --labor_elas=50
+D_equal_cs0.5_iota3 --ltax=free --iota=3 --taxrec=equal --capskew=0.5 --labor_elas=50
+D_equal_cs0.5_iota5 --ltax=free --iota=5 --taxrec=equal --capskew=0.5 --labor_elas=50
