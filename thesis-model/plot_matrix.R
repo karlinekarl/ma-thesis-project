@@ -21,13 +21,14 @@ read_settings <- function(id) {
   if (is.null(s$cut)) s$cut <- "50"; s$gov <- as.numeric(s$gov); s$iota <- as.numeric(s$iota); s$cdr <- as.numeric(s$cdr); s
 }
 lever_label <- function(l) c(both = "capital + labour tax free", lab = "labour tax free (capital tax 0)",
-                             cap = "capital tax free (labour tax 0)")[[l]]
+                             cap = "capital tax free (labour tax 0)",
+                             labpath = "labour tax free by year (capital tax 0)")[[l]]
 caption_of <- function(s)
   paste0("Run ", s$id, " | gov. expenditure ", s$gov, "% of GDP | inequality aversion ", s$iota,
          " | climate policy ", if (s$policy == "on") paste0("ON (budget = ", s$cut, "% cut vs BAU)") else "OFF (no budget, carbon tax available)",
          " | tax lever: ", lever_label(s$lever), " | CDR ", if (s$cdr == 1) "on" else "off")
 short_desc <- function(s)
-  paste0(c(both = "capital-labour", lab = "labour", cap = "capital")[[s$lever]], "_gov", s$gov, "_iota", s$iota,
+  paste0(c(both = "capital-labour", lab = "labour", cap = "capital", labpath = "labourpath")[[s$lever]], "_gov", s$gov, "_iota", s$iota,
          "_policy", s$policy, if (s$policy == "on") s$cut else "", "_cdr", if (s$cdr == 1) "on" else "off")
 status_text <- function(sm) sprintf("modelstat %g (%s), solvestat %g", sm$modelstat,
   switch(as.character(sm$modelstat), "1" = "optimal", "2" = "locally optimal", "4" = "infeasible", "5" = "locally infeasible",
@@ -59,7 +60,7 @@ plot_run <- function(id) {
     mk <- function(panel, series, y) data.frame(year = ts$year, panel = panel, series = series, value = y)
     d <- rbind(
       if (s$lever %in% c("both", "cap")) mk("Tax rates (%)", "capital tax", 100 * ts$tau_k),
-      if (s$lever %in% c("both", "lab")) mk("Tax rates (%)", "labour tax", 100 * ts$tau_l),
+      if (s$lever %in% c("both", "lab", "labpath")) mk("Tax rates (%)", "labour tax", 100 * ts$tau_l),
       mk("Carbon price (US$/tCO2)", "carbon price (residual emissions)", ts$P_EMI),
       if (s$cdr == 1) mk("Carbon price (US$/tCO2)", "price of removal (CDR)", ts$P_CDR),
       mk("Revenue and use (% of GDP path)", "carbon revenue", ts$pct * ts$carbon_rev),
@@ -85,8 +86,9 @@ plot_run <- function(id) {
   writeLines(cap, file.path(res, id, "caption.txt"))
 
   ## key numbers for the log: chosen tax rates, highest carbon price, carbon revenue and CDR (first 100 periods)
-  key <- sprintf("tau_k %.1f%%, tau_l %.1f%%; max carbon price %.0f; carbon rev. %.0f bln; CDR %.1f Gt; transfers min %.0f",
-                 100 * sm$tau_k, 100 * sm$tau_l, sm$PEMI_max, sm$carbrev_sum, sm$Ecdr_sum, sm$G_min)
+  tl <- if (!is.null(sm$tau_l_max) && sm$tau_l_max - sm$tau_l_min > 1e-4) sprintf("%.1f-%.1f%%", 100 * sm$tau_l_min, 100 * sm$tau_l_max) else sprintf("%.1f%%", 100 * sm$tau_l)
+  key <- sprintf("tau_k %.1f%%, tau_l %s; max carbon price %.0f; carbon rev. %.0f bln; CDR %.1f Gt; transfers min %.0f",
+                 100 * sm$tau_k, tl, sm$PEMI_max, sm$carbrev_sum, sm$Ecdr_sum, sm$G_min)
   log <- file.path(res, "run_log.md")
   if (!file.exists(log))
     writeLines(c("# Run log (one row per finished run; money in bln$, carbon price in US$/tCO2)", "",
@@ -129,7 +131,7 @@ plot_panel <- function(block) {
     scale_linetype_manual(values = c("solid", "dashed", "dotdash"), drop = FALSE) +
     labs(x = NULL, y = ylab, colour = NULL, linetype = NULL, title = title, caption = note)
   g1 <- base(ggplot(rows, aes(year, tau, colour = scenario, linetype = scenario)) + geom_line(linewidth = 0.7),
-             "chosen tax rate (%)", "Chosen tax rate of the lever (constant rate, by model design)")
+             "chosen tax rate (%)", if (lev == "labpath") "Chosen labour tax by year" else "Chosen tax rate of the lever (constant rate, by model design)")
   g2 <- base(ggplot(rows, aes(year, P_EMI, colour = scenario, linetype = scenario)) + geom_line(linewidth = 0.7),
              "US$/tCO2", "Carbon price")
   g3 <- base(ggplot(rows, aes(year, carbon_rev, colour = scenario, linetype = scenario)) + geom_line(linewidth = 0.7),
@@ -139,14 +141,14 @@ plot_panel <- function(block) {
   g5 <- base(ggplot(rows[rows$scenario == "climate policy + CDR", ], aes(year, E_CDR, colour = scenario, linetype = scenario)) + geom_line(linewidth = 0.7),
              "GtCO2/yr", "CDR deployment")
   # bar chart of the chosen tax rate (constant over time): one bar per run, grouped by spending level, panels by inequality aversion
-  bars <- rows[!duplicated(rows$id), ]
+  bars <- if (lev == "labpath") aggregate(tau ~ id + iota + gov + scenario, rows, mean) else rows[!duplicated(rows$id), ]
   bars$lab <- sprintf("%.1f", bars$tau)
   g6 <- ggplot(bars, aes(gov, tau, fill = scenario)) + geom_col(position = position_dodge(width = 0.8), width = 0.7) +
     geom_text(aes(label = lab), position = position_dodge(width = 0.8), vjust = -0.4, size = 3) +
     facet_wrap(~iota) + scale_fill_manual(values = scols, drop = FALSE) +
     scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
     labs(x = NULL, y = paste0("chosen ", if (lev == "cap") "capital" else "labour", " tax rate (%)"), fill = NULL,
-         title = "Chosen labour tax by scenario (constant rate over time)", caption = note)
+         title = if (lev == "labpath") paste0("Chosen labour tax by scenario (average over the first ", YEARS, " years)") else "Chosen labour tax by scenario (constant rate over time)", caption = note)
   ggsave(file.path(res, paste0("panel_", block, "_tax_bars.png")), g6, width = 9, height = 5, dpi = 150, bg = "white")
   for (nm in c("tax_rate", "carbon_price", "carbon_revenue", "transfers", "cdr"))
     if (nm != "cdr" || any(rows$scenario == "climate policy + CDR"))
@@ -202,4 +204,44 @@ plot_panel_R <- function() {
   cat("caption:", note, "\n")
 }
 
-if (what == "panel" && args[3] == "R") plot_panel_R() else if (what == "panel") plot_panel(args[3]) else plot_run(what)
+## ---------------------------------------------------------------- labour tax path vs carbon price over time (block T), full horizon
+plot_tax_vs_price <- function(block) {
+  ids <- sprintf("%s%02d", block, 1:12)
+  ids <- ids[file.exists(file.path(res, ids, paste0("summary_", ids, ".csv")))]
+  scen <- function(s) if (s$policy == "off") "no climate policy" else if (s$cdr == 0) "climate policy, no CDR" else "climate policy + CDR"
+  cols <- c("iota 0 | 10% spending", "iota 0 | 25% spending", "iota 2 | 10% spending", "iota 2 | 25% spending")
+  rows <- do.call(rbind, lapply(ids, function(id) {
+    s <- read_settings(id); sm <- read.csv(file.path(res, id, paste0("summary_", id, ".csv")))
+    if (!is_ok(sm)) return(NULL)
+    d <- read.csv(file.path(res, id, paste0("ts_", id, ".csv")))
+    names(d) <- c("year", "GDP", "Y_PROD", "K", "MIU", "P_EMI", "E_RES", "E_CDR", "P_CDR", "carbon_rev", "cdr_pay", "tax_rev",
+                  "tau_k", "tau_l", "g_noncash", "G", "hours", "gdp_ref")[match(tolower(names(d)),
+                  tolower(c("year", "GDP", "Y_PROD", "K", "MIU", "P_EMI", "E_RES", "E_CDR", "P_CDR", "carbon_rev", "cdr_pay", "tax_rev",
+                            "tau_k", "tau_l", "g_noncash", "G", "hours", "gdp_ref")))]
+    lab <- paste0("iota ", s$iota, " | ", s$gov, "% spending")
+    rbind(data.frame(id = id, col = lab, scenario = scen(s), year = d$year, measure = "Labour tax (%)", value = 100 * d$tau_l),
+          data.frame(id = id, col = lab, scenario = scen(s), year = d$year, measure = "Carbon price (US$/tCO2)", value = d$P_EMI))
+  }))
+  rows$col <- factor(rows$col, levels = cols)
+  rows$measure <- factor(rows$measure, levels = c("Labour tax (%)", "Carbon price (US$/tCO2)"))
+  rows$scenario <- factor(rows$scenario, levels = c("no climate policy", "climate policy, no CDR", "climate policy + CDR"))
+  scols <- c("#0072B2", "#D55E00", "#009E73"); names(scols) <- levels(rows$scenario)
+  yrs <- range(rows$year)
+  end_start <- yrs[2] - 25 + 1       # the last 25 years: savings follow a fixed rule instead of the Euler equation (euler_end)
+  note <- paste0("Block ", block, " | labour tax chosen separately for every year (capital tax 0) | climate policy = 80% cut vs BAU | runs: ",
+                 paste(unique(rows$id), collapse = ", "), " | shaded: last 25 years of the horizon (end-of-horizon rule for savings) | ",
+                 "T11 is a worse local optimum than the constant-rate run L11 (treat with care)")
+  note <- paste(strwrap(note, 120), collapse = "\n")
+  p <- ggplot(rows, aes(year, value, colour = scenario, linetype = scenario)) +
+    annotate("rect", xmin = end_start, xmax = yrs[2], ymin = -Inf, ymax = Inf, fill = "grey85", alpha = 0.6) +
+    geom_line(linewidth = 0.6) + facet_grid(measure ~ col, scales = "free_y") +
+    scale_colour_manual(values = scols, drop = FALSE) + scale_linetype_manual(values = c("solid", "dashed", "dotdash"), drop = FALSE) +
+    scale_x_continuous(breaks = c(2050, 2100, 2150, 2200)) +
+    labs(x = NULL, y = NULL, colour = NULL, linetype = NULL, caption = note,
+         title = "Labour tax by year against the carbon price, over the full 200 years")
+  f <- paste0("panel_", block, "_labour_tax_vs_carbon_price.png")
+  ggsave(file.path(res, f), p, width = 12, height = 6, dpi = 150, bg = "white")
+  cat("figure:", file.path(res, f), "\n"); cat("caption:", note, "\n")
+}
+
+if (what == "tax_vs_price") plot_tax_vs_price(args[3]) else if (what == "panel" && args[3] == "R") plot_panel_R() else if (what == "panel") plot_panel(args[3]) else plot_run(what)

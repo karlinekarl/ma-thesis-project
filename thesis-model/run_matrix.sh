@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run driver for the supervisor's run matrix (meeting 2026-11-19). ONE run per call.
 # Usage: ./run_matrix.sh <ID> [compile]      (extra runs: <ID>_g<x>, e.g. L02_g20 = L02 with spending x % of GDP)
-#   <ID>     R01-R10, L01-L12, K01-K12 (see the table below)
+#   <ID>     R01-R10, L01-L12, T01-T12 (see the table below)
 #   compile  only check that the model compiles with these settings (no solve, no figures)
 # Output: results/<ID>/ (gams log, .lst, summary and time-series csv, settings.txt), figure results/run_<ID>_<description>.png and
 #         one row in results/run_log.md (both made by plot_matrix.R).
@@ -14,6 +14,8 @@
 #              L01-L04: no climate policy, CDR off
 #              L05-L08: climate policy (carbon budget = 80 % cut of business-as-usual emissions), CDR off
 #              L09-L12: climate policy, CDR on
+#   T01-T12  as L01-L12, but the labour tax is chosen separately for EVERY YEAR (--ltax=path) instead of one constant rate, so that it can follow the
+#            depleting carbon revenue (supervisor, 2026-11-24). Same grid, same settings as L; compare T with L and with the carbon tax over time
 #   K01-K12  DROPPED (decision 2026-11-24): capital tax alone cannot fund even 10% spending (K01 locally infeasible, kept in results/K01 and run_log.md)
 # Carbon budget with climate policy = CUT % cut of the cumulative business-as-usual emissions (CUT=80; it was 50 in the first L05/L06, archived as L05_cut50, L06_cut50).
 # "No climate policy" = carbon budget of 1e6 GtCO2 (never binds); the carbon tax stays available, so the model may still use it to raise revenue.
@@ -43,12 +45,12 @@ case "$block" in
     IOTA=$(( (num - 1) / 5 * 2 ))
     POL=off; LEV=both; CDR=0 ;;
   K) echo "the capital-lever block K01-K12 was dropped (K01 infeasible), see the run table in this file"; exit 1 ;;
-  L)
+  L|T)
     [[ $num -ge 1 && $num -le 12 ]] || { echo "unknown ID $ID"; exit 1; }
     pos=$(( (num - 1) % 4 )); blk=$(( (num - 1) / 4 ))
     case $pos in 0) IOTA=0; GOV=10;; 1) IOTA=0; GOV=25;; 2) IOTA=2; GOV=10;; 3) IOTA=2; GOV=25;; esac
     case $blk in 0) POL=off; CDR=0;; 1) POL=on; CDR=0;; 2) POL=on; CDR=1;; esac
-    if [[ $block == L ]]; then LEV=lab; else LEV=cap; fi ;;
+    if [[ $block == L ]]; then LEV=lab; else LEV=labpath; fi ;;
   *) echo "unknown ID $ID"; exit 1 ;;
 esac
 
@@ -61,6 +63,7 @@ if [[ $POL == off ]]; then OPTS="$OPTS --carbon_budget=1e6"; else OPTS="$OPTS --
 case $LEV in
   both) OPTS="$OPTS --ktax=free --ltax=free" ;;
   lab)  OPTS="$OPTS --ktax=fixed --tau_k=0 --ltax=free" ;;
+  labpath) OPTS="$OPTS --ktax=fixed --tau_k=0 --ltax=path" ;;
   cap)  OPTS="$OPTS --ktax=free --ltax=fixed --tau_l=0" ;;
 esac
 

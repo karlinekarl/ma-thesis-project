@@ -51,7 +51,9 @@ $if not set savings $set savings euler
 *                   households choose their hours: hours = [PASSTHROUGH * (1 - labour tax) / (1 - tau_l0)]^phi, 1 at the baseline tax schedule
 *                   (same formula and switch name as in the reference model). Hours enter production and wage income; welfare counts the free
 *                   time gained (GHH preferences: consumption minus the change in the effort cost). So a labour tax now distorts.
-* --ltax=fixed|free   fixed (default): labour tax rate = tau_l, the same for all deciles. free: the government chooses ONE constant rate (0 to 0.95)
+* --ltax=fixed|free|path   fixed (default): labour tax rate = tau_l, the same for all deciles. free: the government chooses ONE constant rate (0 to 0.95)
+*                     path: the government chooses the rate separately for every year (0 to 0.95), the same for all deciles. Lets the labour tax follow
+*                     the carbon revenue over time (with free the rate cannot change over time)
 * --tau_l=<x>         fixed labour tax rate (0 to 0.95), used when --ltax=fixed (default 0)
 * --gshare=<x>      non-cash government spending in percent of a fixed GDP path (default 0 = none). The path is the initial GDP (100 trillion $) times the
 *                   population index L(t), so it does not react to the policy. Paid out of tax and carbon revenue (G >= 0 must hold if --gfloor=1)
@@ -287,20 +289,25 @@ abort$(card(htm) > 0 and not sw_euler) "--htm_n needs --savings=euler (in planne
 
 * labour supply (--labor_elas) and labour tax (--ltax, --tau_l)
 * tau_l0(d) (above) is the BASELINE labour tax schedule: hours are 1 when the tax equals it, and the effort cost is measured against it.
-* The tax actually applied is tau_l_fixed (--ltax=fixed) or chosen by the government (--ltax=free).
+* The tax actually applied is tau_l_fixed (--ltax=fixed) or chosen by the government (--ltax=free: one constant rate, --ltax=path: one rate per year).
 Scalars labor_phi    'elasticity of hours with respect to the net wage (Frisch, no income effect): --labor_elas / 100' /0/,
         sw_labor     'switch: 1 = households choose their hours (labor_phi > 0), 0 = hours fixed at 1',
-        sw_ltax_free 'switch set below from --ltax: 1 = the government chooses the labour tax, 0 = fixed to tau_l_fixed',
+        sw_ltax_free 'switch set below from --ltax: 1 = the government chooses the labour tax (free or path), 0 = fixed to tau_l_fixed',
+        sw_ltax_path 'switch set below from --ltax: 1 = the chosen labour tax may differ between years (path), 0 = one constant rate',
         tau_l_fixed  'labour tax rate used when --ltax=fixed (same for all deciles)' /%tau_l%/;
 labor_phi = %labor_elas% / 100;
 sw_labor  = 1$(labor_phi > 0);
 abort$(labor_phi > 0 and labor_phi < 0.1) "--labor_elas must be 0 (off) or at least 10 (phi >= 0.1): the leisure term has the exponent 1 + 1/phi";
+sw_ltax_path = 0;
 $ifthen "%ltax%"=="fixed"
 sw_ltax_free = 0;
 $elseif "%ltax%"=="free"
 sw_ltax_free = 1;
+$elseif "%ltax%"=="path"
+sw_ltax_free = 1;
+sw_ltax_path = 1;
 $else
-$error Unknown value for --ltax. Use fixed or free.
+$error Unknown value for --ltax. Use fixed, free or path.
 $endif
 
 * households are as patient as the planner (same rate as in the welfare function); can be set to a different value later
@@ -420,6 +427,7 @@ Equations
         eq_tax_paid 'tax paid by decile d',
         eq_tau_const 'free capital tax: same rate in every period',
         eq_tau_l_const 'free labour tax: same rate in every period and for every decile',
+        eq_tau_l_dec 'labour tax path: same rate for every decile within a period',
         eq_hours 'hours worked by decile d (labour supply decision, only if labor_elas > 0)',
         eq_x 'composite of consumption and free time (only if labor_elas > 0)',
         eq_x_off 'composite = consumption if labour supply is fixed',
@@ -527,7 +535,9 @@ eq_tax_paid(t,d)..      TAX_PAID(t,d) =E= TAU_K(t) * (RK(t) - delta) * K_DEC(t,d
 eq_tau_const(t)$(sw_ktax_free and ord(t) > 1)..  TAU_K(t) =E= TAU_K('1');
 * free labour tax: one flat rate for all deciles and periods (a rate that differs by decile, e.g. the measured progressive schedule, can later be
 * a multiplier on the tau_l0(d) shape, as in the reference model)
-eq_tau_l_const(t,d)$(sw_ltax_free and (ord(t) > 1 or ord(d) > 1))..  TAU_L(t,d) =E= TAU_L('1','d1');
+eq_tau_l_const(t,d)$(sw_ltax_free and not sw_ltax_path and (ord(t) > 1 or ord(d) > 1))..  TAU_L(t,d) =E= TAU_L('1','d1');
+* labour tax path (--ltax=path): the rate may differ between years but not between deciles
+eq_tau_l_dec(t,d)$(sw_ltax_path and ord(d) > 1)..  TAU_L(t,d) =E= TAU_L(t,'d1');
 eq_gov_balance(t)..     G(t) =E= TAX_REV(t) + P_EMI(t) * E_RES(t) - P_CDR(t) * E_CDR(t) - g_noncash(t);     #government collects taxes and carbon payments, pays CDR providers and non-cash spending, the rest is transferred
 eq_total_income(t)..    GDP(t) =E= sum(d, Y(t,d));      #Y = sum of the decile incomes
 
@@ -628,7 +638,7 @@ Set smk 'names of the summary numbers' / modelstat, solvestat, welfare, iota, et
         K_1, K_26, K_75, K_100, GDP_1, GDP_26, GDP_75, GDP_100, growth_gdp, growth_pc, KY_26, KY_75, savrate_26, savrate_75, sav_avg,
         RK_26, G_sum, G_min, TAXREV_26, C_d1_26, C_d2_26, C_d3_26, C_d1_75, C_d2_75, C_d3_75, Sdec_min, Sd1_min, Sd2_min, htm_n, s_htm_d1, tau_l, labor_phi, H_d1_75, H_d3_75, Hbar_75,
         E_total, MIU_max, PEMI_max, chk_profit, chk_gdp, chk_resource, chk_euler,
-        gshare, budget, bau_emi, cdr_on, carbrev_sum, cdrpay_sum, taxrev_sum, Ecdr_sum /;
+        gshare, budget, bau_emi, cdr_on, carbrev_sum, cdrpay_sum, taxrev_sum, Ecdr_sum, tau_l_min, tau_l_max /;
 Parameters sm(smk) 'summary numbers of the run (decile columns assume ndec = 3)';
 sm('modelstat')   = sm_mod;
 sm('solvestat')   = sm_sol;
@@ -688,6 +698,8 @@ sm('carbrev_sum') = sum(trep, P_EMI.l(trep) * E_RES.l(trep));     #carbon revenu
 sm('cdrpay_sum')  = sum(trep, P_CDR.l(trep) * E_CDR.l(trep));
 sm('taxrev_sum')  = sum(trep, TAX_REV.l(trep));
 sm('Ecdr_sum')    = sum(trep, E_CDR.l(trep));
+sm('tau_l_min')   = smin(trep, sum(d$(ord(d) = 1), TAU_L.l(trep,d)));      #labour tax over the reported periods (differs from tau_l only with --ltax=path)
+sm('tau_l_max')   = smax(trep, sum(d$(ord(d) = 1), TAU_L.l(trep,d)));
 
 File fsum / "summary_%runid%.csv" /;
 fsum.pc = 5;        #csv output
