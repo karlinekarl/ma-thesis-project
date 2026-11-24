@@ -53,7 +53,14 @@ $if not set savings $set savings euler
 *                   time gained (GHH preferences: consumption minus the change in the effort cost). So a labour tax now distorts.
 * --ltax=fixed|free   fixed (default): labour tax rate = tau_l, the same for all deciles. free: the government chooses ONE constant rate (0 to 0.95)
 * --tau_l=<x>         fixed labour tax rate (0 to 0.95), used when --ltax=fixed (default 0)
+* --gshare=<x>      non-cash government spending in percent of a fixed GDP path (default 0 = none). The path is the initial GDP (100 trillion $) times the
+*                   population index L(t), so it does not react to the policy. Paid out of tax and carbon revenue (G >= 0 must hold if --gfloor=1)
+* --cdr=0|1         0: carbon dioxide removal switched off (E_CDR = 0), abatement and the carbon price stay. Default 1 (CDR allowed)
+* --budget_cut=<x>  carbon budget as a percent cut of the cumulative business-as-usual emissions over the whole horizon (no abatement, no CDR).
+*                   E.g. 50 = half of the BAU emissions. Overrides --carbon_budget. Not set by default.
 * --runid=<name>    name of the output files (default results)
+$if not set gshare $set gshare 0
+$if not set cdr $set cdr 1
 $if not set tau_k $set tau_k 0
 $if not set ktax $set ktax fixed
 $if not set taxrec $set taxrec existing
@@ -172,6 +179,12 @@ y0(t,d) = dec_share(d) * 100 * 1e3; # 100 trillion $ GDP (100 bln * 1e3 = 100 tr
 ** Kept on its own line so that it can later be replaced by an endogenous labour variable.
 L(t) = (1 + pop_growth)**(t.val - 1);   #L=1 in first period (L is whole workforce, not one person as unit -> WAGE is per workforce)
 
+** carbon budget as a percent cut of the business-as-usual emissions (--budget_cut): BAU emissions = sigma * (fixed GDP path) summed over all periods,
+** with the fixed GDP path = initial GDP * L(t), the same path that --gshare uses. Overrides --carbon_budget.
+Scalar bau_emissions 'cumulative business-as-usual emissions over the horizon in GtCO2 (fixed GDP path, no abatement)';
+bau_emissions = sum(t, sigma(t) * sum(d, y0('1',d)) * L(t));
+$if set budget_cut carbon_budget = (1 - %budget_cut% / 100) * bau_emissions;
+
 ** calibration of production: A and initial capital K0
 ** K0 follows from the capital-output ratio; A is chosen so that output in period 1 equals the old exogenous income (100 trillion $)
 K0 = k_y0 * sum(d, y0('1',d));
@@ -207,7 +220,7 @@ $if set neutral_cdr w(t,d,'cdr') = y0(t,d) / sum(dd,y0(t,dd)); w(t,d,'emi') = y0
 ** GOVERNMENT: taxes, non-cash spending and payout shares
 * currently, taxes start at zero, so the model behaves as before. Later the capital tax can be chosen by the government.
 tau_l0(d) = 0;
-g_noncash(t) = 0;       #with 0, all revenue is paid out as cash transfers
+g_noncash(t) = %gshare% / 100 * sum(d, y0('1',d)) * L(t);       #--gshare percent of the fixed GDP path (initial GDP * L(t)); with 0, all revenue is paid out as cash transfers
 
 * SHARES OF EXISTING GOVERNMENT TRANSFERS. Neutral default: the same income-proportional shares that were used before (w(t,d,'gov')).
 * In the reference model these are measured shares (more to the poorer deciles): replace with such data later. Must sum to 1.
@@ -368,6 +381,7 @@ MIU.lo(t) = 0;
 MIU.up(t) = 1;
 MIU.fx(t)$(%nocarbon% = 1) = 0;        #fiscal sanity checks without any climate policy
 E_CDR.fx(t)$(%nocarbon% = 1) = 0;
+E_CDR.fx(t)$(%cdr% = 0) = 0;        #--cdr=0: no carbon removal, abatement and carbon price stay
 * capital tax: fixed to tau_k0, or (--ktax=free) chosen by the government between 0 and 1 (one constant rate, see eq_tau_const)
 TAU_K.fx(t)$(not sw_ktax_free) = tau_k0;
 TAU_K.lo(t)$(sw_ktax_free) = 0;
@@ -613,7 +627,8 @@ sm_sol = cdr_inequality.solvestat;
 Set smk 'names of the summary numbers' / modelstat, solvestat, welfare, iota, eta_time, tau_k, tau_k_max, tau_k_min,
         K_1, K_26, K_75, K_100, GDP_1, GDP_26, GDP_75, GDP_100, growth_gdp, growth_pc, KY_26, KY_75, savrate_26, savrate_75, sav_avg,
         RK_26, G_sum, G_min, TAXREV_26, C_d1_26, C_d2_26, C_d3_26, C_d1_75, C_d2_75, C_d3_75, Sdec_min, Sd1_min, Sd2_min, htm_n, s_htm_d1, tau_l, labor_phi, H_d1_75, H_d3_75, Hbar_75,
-        E_total, MIU_max, PEMI_max, chk_profit, chk_gdp, chk_resource, chk_euler /;
+        E_total, MIU_max, PEMI_max, chk_profit, chk_gdp, chk_resource, chk_euler,
+        gshare, budget, bau_emi, cdr_on, carbrev_sum, cdrpay_sum, taxrev_sum, Ecdr_sum /;
 Parameters sm(smk) 'summary numbers of the run (decile columns assume ndec = 3)';
 sm('modelstat')   = sm_mod;
 sm('solvestat')   = sm_sol;
@@ -665,6 +680,14 @@ sm('chk_profit')  = smax(t, abs(rep(t,'profit')));
 sm('chk_gdp')     = smax(t, abs(rep(t,'gdp_check')));
 sm('chk_resource')= smax(t, abs(rep(t,'resource_check')));
 sm('chk_euler')   = smax((t,d), abs(rep_dec(t,d,'euler_resid')));
+sm('gshare')      = %gshare%;      #non-cash spending in percent of the fixed GDP path
+sm('budget')      = carbon_budget;
+sm('bau_emi')     = bau_emissions;
+sm('cdr_on')      = %cdr%;
+sm('carbrev_sum') = sum(trep, P_EMI.l(trep) * E_RES.l(trep));     #carbon revenue, summed over the reported periods
+sm('cdrpay_sum')  = sum(trep, P_CDR.l(trep) * E_CDR.l(trep));
+sm('taxrev_sum')  = sum(trep, TAX_REV.l(trep));
+sm('Ecdr_sum')    = sum(trep, E_CDR.l(trep));
 
 File fsum / "summary_%runid%.csv" /;
 fsum.pc = 5;        #csv output
@@ -676,6 +699,43 @@ loop(smk, put smk.tl);
 put /;
 put '%runid%';
 loop(smk, put sm(smk));
+putclose;
+
+
+*** TIME SERIES of the run (one row per period, csv), used for the figures (plot_matrix.R). Money in bln$, emissions in GtCO2.
+Set tsk 'columns of the time series file' / GDP, Y_PROD, K, MIU, P_EMI, E_RES, E_CDR, P_CDR, carbon_rev, cdr_pay, tax_rev, tau_k, tau_l, g_noncash, G, hours, gdp_ref /;
+Parameter ts(t,tsk) 'time series of the run';
+ts(t,'GDP')        = GDP.l(t);
+ts(t,'Y_PROD')     = Y_PROD.l(t);
+ts(t,'K')          = K.l(t);
+ts(t,'MIU')        = MIU.l(t);
+ts(t,'P_EMI')      = P_EMI.l(t);
+ts(t,'E_RES')      = E_RES.l(t);
+ts(t,'E_CDR')      = E_CDR.l(t);
+ts(t,'P_CDR')      = P_CDR.l(t);
+ts(t,'carbon_rev') = P_EMI.l(t) * E_RES.l(t);
+ts(t,'cdr_pay')    = P_CDR.l(t) * E_CDR.l(t);
+ts(t,'tax_rev')    = TAX_REV.l(t);
+ts(t,'tau_k')      = TAU_K.l(t);
+ts(t,'tau_l')      = sum(d$(ord(d) = 1), TAU_L.l(t,d));      #the same for all deciles
+ts(t,'g_noncash')  = g_noncash(t);
+ts(t,'G')          = G.l(t);
+ts(t,'hours')      = sum(d, lab_share(d) * HOURS.l(t,d));      #labour in efficiency units relative to L
+ts(t,'gdp_ref')    = sum(d, y0('1',d)) * L(t);      #the fixed GDP path that --gshare and --budget_cut refer to
+
+File fts / "ts_%runid%.csv" /;
+fts.pc = 5;
+fts.nd = 6;
+fts.nw = 0;
+put fts;
+put 'year';
+loop(tsk, put tsk.tl);
+put /;
+loop(t,
+  put year(t);
+  loop(tsk, put ts(t,tsk));
+  put /;
+);
 putclose;
 
 execute_unload "%runid%.gdx";
