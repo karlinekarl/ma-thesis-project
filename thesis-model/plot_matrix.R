@@ -5,6 +5,25 @@ library(ggplot2)
 args <- commandArgs(trailingOnly = TRUE)
 res  <- args[1]
 what <- args[2]
+# panel figures (all runs of a block together) go into results_run_matrix/panels/, the figure of a single run into its own folder results_run_matrix/<ID>/
+# folder layout: the data of a run is in results_run_matrix/<block folder>/<try>/<run ID>/. A run folder is found by its name (the run ID), wherever it lies below results_run_matrix/ (old results are in results_run_matrix/old_results/).
+# Figures: the figure of a run of the current budget (try folder budget_800gt) and the L and T panels are written into results_run_matrix/figures/<block folder>/;
+# the figures of all other runs go into their run folder, the R panels into results_run_matrix/R_both_taxes_no_policy/panels/.
+figure_dir <- function(block) { d <- file.path(res, "figures", block_dir(block)); dir.create(d, showWarnings = FALSE, recursive = TRUE); d }
+block_dir <- function(b) c(R = "R_both_taxes_no_policy", K = "K_capital_tax", L = "L_labour_tax_constant", T = "T_labour_tax_yearly")[[b]]
+find_dir <- function(ids) {
+  d <- list.dirs(res, recursive = TRUE, full.names = TRUE)
+  sapply(ids, function(id) {
+    m <- d[basename(d) == id & file.exists(file.path(d, paste0("summary_", id, ".csv")))]
+    if (length(m) > 1) m <- m[!grepl("/old_results/", m)]      # a run with the same ID outside old_results is the newer one
+    if (length(m) == 1) m else NA_character_ })
+}
+run_dir <- function(id) { m <- find_dir(id); if (is.na(m)) stop("run folder of ", id, " not found (or not unique) below ", res); unname(m) }
+panel_path <- function(f, block) {
+  if (block != "R") return(file.path(figure_dir(block), f))
+  d <- file.path(res, block_dir(block), "panels"); dir.create(d, showWarnings = FALSE, recursive = TRUE); file.path(d, f)
+}
+fig_dir <- function(id) { d <- run_dir(id); if (basename(dirname(d)) == "budget_800gt") figure_dir(substr(id, 1, 1)) else d }
 YEARS <- 100                                 # figures show the first 100 periods (was 50 until L09; 100 shows when CDR starts)
 
 ## colour-blind safe colours (Okabe-Ito) and line types, so that colour is never the only cue
@@ -16,20 +35,23 @@ theme_set(theme_minimal(base_size = 10) +
                 plot.title.position = "plot", strip.text = element_text(face = "bold")))
 
 read_settings <- function(id) {
-  kv <- strsplit(readLines(file.path(res, id, "settings.txt")), "=", fixed = TRUE)
+  kv <- strsplit(readLines(file.path(run_dir(id), "settings.txt")), "=", fixed = TRUE)
   s <- setNames(lapply(kv, function(x) paste(x[-1], collapse = "=")), sapply(kv, `[`, 1))
-  if (is.null(s$cut)) s$cut <- "50"; s$gov <- as.numeric(s$gov); s$iota <- as.numeric(s$iota); s$cdr <- as.numeric(s$cdr); s
+  if (is.null(s$cut) && is.null(s$budget_years)) s$cut <- "50"; s$gov <- as.numeric(s$gov); s$iota <- as.numeric(s$iota); s$cdr <- as.numeric(s$cdr); s
 }
+# policy strength: years of current emissions (runs with --budget_years) or a percent cut of the BAU emissions (older runs with --budget_cut)
+policy_txt   <- function(s) if (!is.null(s$budget_years)) paste0("budget = ", s$budget_years, " years of current emissions, ", s$budget_gt, " Gt") else paste0("budget = ", s$cut, "% cut vs BAU")
+policy_short <- function(s) if (!is.null(s$budget_years)) paste0(s$budget_years, " years, ", s$budget_gt, " Gt") else paste0(s$cut, "% cut")
 lever_label <- function(l) c(both = "capital + labour tax free", lab = "labour tax free (capital tax 0)",
                              cap = "capital tax free (labour tax 0)",
                              labpath = "labour tax free by year (capital tax 0)")[[l]]
 caption_of <- function(s)
   paste0("Run ", s$id, " | gov. expenditure ", s$gov, "% of GDP | inequality aversion ", s$iota,
-         " | climate policy ", if (s$policy == "on") paste0("ON (budget = ", s$cut, "% cut vs BAU)") else "OFF (no budget, carbon tax available)",
+         " | climate policy ", if (s$policy == "on") paste0("ON (", policy_txt(s), ")") else "OFF (no budget, carbon tax available)",
          " | tax lever: ", lever_label(s$lever), " | CDR ", if (s$cdr == 1) "on" else "off")
 short_desc <- function(s)
   paste0(c(both = "capital-labour", lab = "labour", cap = "capital", labpath = "labourpath")[[s$lever]], "_gov", s$gov, "_iota", s$iota,
-         "_policy", s$policy, if (s$policy == "on") s$cut else "", "_cdr", if (s$cdr == 1) "on" else "off")
+         "_policy", s$policy, if (s$policy == "on") (if (!is.null(s$budget_years)) paste0(s$budget_gt, "gt") else s$cut) else "", "_cdr", if (s$cdr == 1) "on" else "off")
 status_text <- function(sm) sprintf("modelstat %g (%s), solvestat %g", sm$modelstat,
   switch(as.character(sm$modelstat), "1" = "optimal", "2" = "locally optimal", "4" = "infeasible", "5" = "locally infeasible",
          "6" = "infeasible (intermediate)", "7" = "feasible, not optimal", "other"), sm$solvestat)
@@ -37,9 +59,9 @@ is_ok <- function(sm) sm$modelstat %in% c(1, 2) && sm$solvestat == 1
 
 load_run <- function(id) {
   s  <- read_settings(id)
-  sm <- read.csv(file.path(res, id, paste0("summary_", id, ".csv")))
+  sm <- read.csv(file.path(run_dir(id), paste0("summary_", id, ".csv")))
   ts <- NULL
-  f <- file.path(res, id, paste0("ts_", id, ".csv"))
+  f <- file.path(run_dir(id), paste0("ts_", id, ".csv"))
   if (file.exists(f)) {
     ts <- read.csv(f)
     # GAMS keeps the spelling of names that already exist in the model (TAX_REV, G, HOURS, K): restore the names used here
@@ -81,9 +103,9 @@ plot_run <- function(id) {
            subtitle = status_text(sm), caption = cap) +
       guides(colour = guide_legend(nrow = 3))
     fig <- paste0("run_", id, "_", short_desc(s), ".png")
-    ggsave(file.path(res, fig), p, width = 10, height = 7, dpi = 150, bg = "white")
+    ggsave(file.path(fig_dir(id), fig), p, width = 10, height = 7, dpi = 150, bg = "white")
   }
-  writeLines(cap, file.path(res, id, "caption.txt"))
+  writeLines(cap, file.path(run_dir(id), "caption.txt"))
 
   ## key numbers for the log: chosen tax rates, highest carbon price, carbon revenue and CDR (first 100 periods)
   tl <- if (!is.null(sm$tau_l_max) && sm$tau_l_max - sm$tau_l_min > 1e-4) sprintf("%.1f-%.1f%%", 100 * sm$tau_l_min, 100 * sm$tau_l_max) else sprintf("%.1f%%", 100 * sm$tau_l)
@@ -97,11 +119,11 @@ plot_run <- function(id) {
   lines <- readLines(log)
   lines <- lines[!startsWith(lines, paste0("| ", id, " |"))]     # only if this ID is rerun on purpose (RERUN=1)
   row <- sprintf("| %s | %g | %g | %s | %s | %s | %s | %.4f | %s | %s |", id, s$gov, s$iota,
-                 if (s$policy == "on") paste0("on (", s$cut, "% cut)") else "off", lever_label(s$lever), if (s$cdr == 1) "on" else "off",
+                 if (s$policy == "on") paste0("on (", policy_short(s), ")") else "off", lever_label(s$lever), if (s$cdr == 1) "on" else "off",
                  status_text(sm), sm$welfare, key, if (is.na(fig)) "none (run not optimal)" else fig)
   writeLines(c(lines, row), log)
   cat("status:", status_text(sm), "| welfare", sm$welfare, "\n")
-  cat("figure:", if (is.na(fig)) "none" else file.path(res, fig), "\n")
+  cat("figure:", if (is.na(fig)) "none" else file.path(fig_dir(id), fig), "\n")
   cat("caption:", cap, "\n")
   cat("key:", key, "\n")
 }
@@ -109,13 +131,13 @@ plot_run <- function(id) {
 ## ---------------------------------------------------------------- panels of a block (L or K: the 2x2 grid with 3 scenarios)
 plot_panel <- function(block) {
   ids <- sprintf("%s%02d", block, 1:12)
-  ids <- ids[file.exists(file.path(res, ids, paste0("summary_", ids, ".csv")))]
+  ids <- ids[!is.na(find_dir(ids))]
   runs <- lapply(ids, load_run); runs <- runs[sapply(runs, function(r) is_ok(r$sm) && !is.null(r$ts))]
   if (length(runs) == 0) stop("no finished optimal runs for block ", block)
   scen <- function(s) if (s$policy == "off") "no climate policy" else if (s$cdr == 0) "climate policy, no CDR" else "climate policy + CDR"
   lev <- runs[[1]]$s$lever
-  cutpct <- unique(sapply(runs[sapply(runs, function(r) r$s$policy == "on")], function(r) r$s$cut))      # cut of the policy-on runs (no-policy runs have none)
-  if (length(cutpct) != 1) stop("runs of this block use different carbon budget cuts: ", paste(cutpct, collapse = ", "))
+  cutpct <- unique(sapply(runs[sapply(runs, function(r) r$s$policy == "on")], function(r) policy_txt(r$s)))      # policy strength of the policy-on runs (no-policy runs have none)
+  if (length(cutpct) != 1) stop("runs of this block use different carbon budgets: ", paste(cutpct, collapse = ", "))
   rows <- do.call(rbind, lapply(runs, function(r) {
     ts <- r$ts; pct <- 100 / ts$gdp_ref
     data.frame(id = r$s$id, iota = paste("inequality aversion", r$s$iota), gov = paste0("gov. exp. ", r$s$gov, "% of GDP"),
@@ -123,7 +145,7 @@ plot_panel <- function(block) {
                P_EMI = ts$P_EMI, carbon_rev = pct * ts$carbon_rev, transfers = pct * ts$G, E_CDR = ts$E_CDR)
   }))
   rows$scenario <- factor(rows$scenario, levels = c("no climate policy", "climate policy, no CDR", "climate policy + CDR"))
-  note <- paste0("Block ", block, " | tax lever: ", lever_label(lev), " | climate policy = ", cutpct, "% cut vs BAU | runs: ", paste(ids, collapse = ", "),
+  note <- paste0("Block ", block, " | tax lever: ", lever_label(lev), " | climate policy: ", cutpct, " | runs: ", paste(ids, collapse = ", "),
                  " | first ", YEARS, " years")
   note <- paste(strwrap(note, 105), collapse = "\n")
   scols <- c("#0072B2", "#D55E00", "#009E73"); names(scols) <- levels(rows$scenario)
@@ -149,19 +171,19 @@ plot_panel <- function(block) {
     scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
     labs(x = NULL, y = paste0("chosen ", if (lev == "cap") "capital" else "labour", " tax rate (%)"), fill = NULL,
          title = if (lev == "labpath") paste0("Chosen labour tax by scenario (average over the first ", YEARS, " years)") else "Chosen labour tax by scenario (constant rate over time)", caption = note)
-  ggsave(file.path(res, paste0("panel_", block, "_tax_bars.png")), g6, width = 9, height = 5, dpi = 150, bg = "white")
+  ggsave(panel_path(paste0("panel_", block, "_tax_bars.png"), block), g6, width = 9, height = 5, dpi = 150, bg = "white")
   for (nm in c("tax_rate", "carbon_price", "carbon_revenue", "transfers", "cdr"))
     if (nm != "cdr" || any(rows$scenario == "climate policy + CDR"))
-      ggsave(file.path(res, paste0("panel_", block, "_", nm, ".png")), get(c(tax_rate = "g1", carbon_price = "g2", carbon_revenue = "g3",
+      ggsave(panel_path(paste0("panel_", block, "_", nm, ".png"), block), get(c(tax_rate = "g1", carbon_price = "g2", carbon_revenue = "g3",
              transfers = "g4", cdr = "g5")[[nm]]), width = 9, height = 6, dpi = 150, bg = "white")
-  cat("panel figures written to", res, "(panel_", block, "_*.png)\n", sep = "")
+  cat("panel figures written to", figure_dir(block), "(panel_", block, "_*.png)\n", sep = "")
   cat("caption:", note, "\n")
 }
 
 ## ---------------------------------------------------------------- panels of the R block (no climate policy, both taxes free)
 plot_panel_R <- function() {
   ids <- sprintf("R%02d", 1:10)
-  ids <- ids[file.exists(file.path(res, ids, paste0("summary_", ids, ".csv")))]
+  ids <- ids[!is.na(find_dir(ids))]
   runs <- lapply(ids, load_run)
   info <- do.call(rbind, lapply(runs, function(r) data.frame(id = r$s$id, gov = r$s$gov, iota = r$s$iota, ok = is_ok(r$sm),
                  tau_k = 100 * r$sm$tau_k, tau_l = 100 * r$sm$tau_l)))
@@ -198,22 +220,22 @@ plot_panel_R <- function() {
   g4 <- line("transfers", "% of GDP path", "Cash transfers (lump sum, equal per person)")
   g5 <- line("E_RES", "GtCO2/yr", "Residual emissions without climate policy")
   for (nm in c("tax_rate", "carbon_price", "carbon_revenue", "transfers", "emissions"))
-    ggsave(file.path(res, paste0("panel_R_", nm, ".png")), get(c(tax_rate = "g1", carbon_price = "g2", carbon_revenue = "g3",
+    ggsave(panel_path(paste0("panel_R_", nm, ".png"), "R"), get(c(tax_rate = "g1", carbon_price = "g2", carbon_revenue = "g3",
            transfers = "g4", emissions = "g5")[[nm]]), width = 9, height = 5, dpi = 150, bg = "white")
-  cat("panel figures written to", res, "(panel_R_*.png)\n")
+  cat("panel figures written to", file.path(res, block_dir("R"), "panels"), "(panel_R_*.png)\n")
   cat("caption:", note, "\n")
 }
 
 ## ---------------------------------------------------------------- labour tax path vs carbon price over time (block T), full horizon
 plot_tax_vs_price <- function(block) {
   ids <- sprintf("%s%02d", block, 1:12)
-  ids <- ids[file.exists(file.path(res, ids, paste0("summary_", ids, ".csv")))]
+  ids <- ids[!is.na(find_dir(ids))]
   scen <- function(s) if (s$policy == "off") "no climate policy" else if (s$cdr == 0) "climate policy, no CDR" else "climate policy + CDR"
   cols <- c("iota 0 | 10% spending", "iota 0 | 25% spending", "iota 2 | 10% spending", "iota 2 | 25% spending")
   rows <- do.call(rbind, lapply(ids, function(id) {
-    s <- read_settings(id); sm <- read.csv(file.path(res, id, paste0("summary_", id, ".csv")))
+    s <- read_settings(id); sm <- read.csv(file.path(run_dir(id), paste0("summary_", id, ".csv")))
     if (!is_ok(sm)) return(NULL)
-    d <- read.csv(file.path(res, id, paste0("ts_", id, ".csv")))
+    d <- read.csv(file.path(run_dir(id), paste0("ts_", id, ".csv")))
     names(d) <- c("year", "GDP", "Y_PROD", "K", "MIU", "P_EMI", "E_RES", "E_CDR", "P_CDR", "carbon_rev", "cdr_pay", "tax_rev",
                   "tau_k", "tau_l", "g_noncash", "G", "hours", "gdp_ref")[match(tolower(names(d)),
                   tolower(c("year", "GDP", "Y_PROD", "K", "MIU", "P_EMI", "E_RES", "E_CDR", "P_CDR", "carbon_rev", "cdr_pay", "tax_rev",
@@ -226,11 +248,12 @@ plot_tax_vs_price <- function(block) {
   rows$measure <- factor(rows$measure, levels = c("Labour tax (%)", "Carbon price (US$/tCO2)"))
   rows$scenario <- factor(rows$scenario, levels = c("no climate policy", "climate policy, no CDR", "climate policy + CDR"))
   scols <- c("#0072B2", "#D55E00", "#009E73"); names(scols) <- levels(rows$scenario)
+  ptxt <- unique(sapply(ids[ids %in% unique(rows$id)], function(i) { s <- read_settings(i); if (s$policy == "on") policy_txt(s) else NA }))
+  ptxt <- paste(ptxt[!is.na(ptxt)], collapse = " / ")
   yrs <- range(rows$year)
   end_start <- yrs[2] - 25 + 1       # the last 25 years: savings follow a fixed rule instead of the Euler equation (euler_end)
-  note <- paste0("Block ", block, " | labour tax chosen separately for every year (capital tax 0) | climate policy = 80% cut vs BAU | runs: ",
-                 paste(unique(rows$id), collapse = ", "), " | shaded: last 25 years of the horizon (end-of-horizon rule for savings) | ",
-                 "T11 is a worse local optimum than the constant-rate run L11 (treat with care)")
+  note <- paste0("Block ", block, " | labour tax chosen separately for every year (capital tax 0) | climate policy: ", ptxt, " | runs: ",
+                 paste(unique(rows$id), collapse = ", "), " | shaded: last 25 years of the horizon (end-of-horizon rule for savings)")
   note <- paste(strwrap(note, 120), collapse = "\n")
   p <- ggplot(rows, aes(year, value, colour = scenario, linetype = scenario)) +
     annotate("rect", xmin = end_start, xmax = yrs[2], ymin = -Inf, ymax = Inf, fill = "grey85", alpha = 0.6) +
@@ -240,8 +263,8 @@ plot_tax_vs_price <- function(block) {
     labs(x = NULL, y = NULL, colour = NULL, linetype = NULL, caption = note,
          title = "Labour tax by year against the carbon price, over the full 200 years")
   f <- paste0("panel_", block, "_labour_tax_vs_carbon_price.png")
-  ggsave(file.path(res, f), p, width = 12, height = 6, dpi = 150, bg = "white")
-  cat("figure:", file.path(res, f), "\n"); cat("caption:", note, "\n")
+  ggsave(panel_path(f, block), p, width = 12, height = 6, dpi = 150, bg = "white")
+  cat("figure:", panel_path(f, block), "\n"); cat("caption:", note, "\n")
 }
 
 if (what == "tax_vs_price") plot_tax_vs_price(args[3]) else if (what == "panel" && args[3] == "R") plot_panel_R() else if (what == "panel") plot_panel(args[3]) else plot_run(what)
