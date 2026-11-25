@@ -60,6 +60,8 @@ $if not set savings $set savings euler
 * --cdr=0|1         0: carbon dioxide removal switched off (E_CDR = 0), abatement and the carbon price stay. Default 1 (CDR allowed)
 * --budget_cut=<x>  carbon budget as a percent cut of the cumulative business-as-usual emissions over the whole horizon (no abatement, no CDR).
 *                   E.g. 50 = half of the BAU emissions. Overrides --carbon_budget. Not set by default.
+* --budget_years=<n>  carbon budget = n years of current emissions: n times the business-as-usual emissions of the first period (40 GtCO2, so n = 20 gives
+*                   800 GtCO2). Overrides --carbon_budget (and --budget_cut). Not set by default.
 * --runid=<name>    name of the output files (default results)
 $if not set gshare $set gshare 0
 $if not set cdr $set cdr 1
@@ -186,6 +188,7 @@ L(t) = (1 + pop_growth)**(t.val - 1);   #L=1 in first period (L is whole workfor
 Scalar bau_emissions 'cumulative business-as-usual emissions over the horizon in GtCO2 (fixed GDP path, no abatement)';
 bau_emissions = sum(t, sigma(t) * sum(d, y0('1',d)) * L(t));
 $if set budget_cut carbon_budget = (1 - %budget_cut% / 100) * bau_emissions;
+$if set budget_years carbon_budget = %budget_years% * sigma('1') * sum(d, y0('1',d)) * L('1');
 
 ** calibration of production: A and initial capital K0
 ** K0 follows from the capital-output ratio; A is chosen so that output in period 1 equals the old exogenous income (100 trillion $)
