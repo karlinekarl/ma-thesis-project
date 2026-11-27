@@ -58,6 +58,12 @@ $if not set savings $set savings euler
 * --gshare=<x>      non-cash government spending in percent of a fixed GDP path (default 0 = none). The path is the initial GDP (100 trillion $) times the
 *                   population index L(t), so it does not react to the policy. Paid out of tax and carbon revenue (G >= 0 must hold if --gfloor=1)
 * --cdr=0|1         0: carbon dioxide removal switched off (E_CDR = 0), abatement and the carbon price stay. Default 1 (CDR allowed)
+* --netneg=0|1     0 (default): no net negative emissions, E(t) >= 0 in every period, so carbon dioxide removal can only offset the residual emissions of
+*                   the same period (once the budget is used up, net emissions stay at zero). 1: E(t) may be negative (CDR can exceed residual emissions).
+*                   Results made before this switch existed (until 2026-11-27) correspond to --netneg=1
+* --budget_path=0|1 0 (default): the carbon budget limits the total over the whole horizon. With --netneg=1 the cumulative emissions may then overshoot the budget
+*                   in between, if later net negative emissions bring the total back. 1: the cumulative emissions up to EVERY period must stay under the budget
+*                   (no overshoot). With --netneg=0 both give the same result (cumulative emissions never fall)
 * --budget_cut=<x>  carbon budget as a percent cut of the cumulative business-as-usual emissions over the whole horizon (no abatement, no CDR).
 *                   E.g. 50 = half of the BAU emissions. Overrides --carbon_budget. Not set by default.
 * --budget_years=<n>  carbon budget = n years of current emissions: n times the business-as-usual emissions of the first period (40 GtCO2, so n = 20 gives
@@ -65,6 +71,8 @@ $if not set savings $set savings euler
 * --runid=<name>    name of the output files (default results)
 $if not set gshare $set gshare 0
 $if not set cdr $set cdr 1
+$if not set netneg $set netneg 0
+$if not set budget_path $set budget_path 0
 $if not set tau_k $set tau_k 0
 $if not set ktax $set ktax fixed
 $if not set taxrec $set taxrec existing
@@ -99,6 +107,9 @@ trep(t) = yes$(ord(t) <= 100);
 ** decile alias
 Alias   (d,dd);
 
+** time alias (cumulative carbon budget, --budget_path=1)
+Alias   (t,tt);
+
 ** rule-of-thumb deciles (--htm_n): the htm_n poorest deciles follow a fixed saving rule (set from the switch; empty by default)
 Set htm(d) 'deciles that follow the fixed saving rule instead of the Euler equation';
 htm(d) = yes$(ord(d) <= %htm_n%);
@@ -124,6 +135,7 @@ Scalars alpha 'capital share in Cobb-Douglas production' /0.3/,
         tau_k0 'capital tax rate on the return net of depreciation (input when --ktax=fixed; 0 = no capital tax)' /%tau_k%/,
         sw_ktax_free 'switch set below from --ktax: 1 = the government chooses the capital tax, 0 = fixed to tau_k0',
         sw_taxneutral 'switch set below from --taxrec: 1 = every decile gets back the tax it paid',
+        sw_budget_path 'switch set below from --budget_path: 1 = carbon budget on the cumulative emissions at every period, 0 = one constraint on the total over the horizon',
         sw_logwelf 'switch: 1 if iota = 1 (log aggregation across deciles)',
         c_scale 'unit of consumption used inside the welfare aggregation (numerical scaling only)' /1e4/,
         sw_planner 'switch set below from --savings: 1 = planner chooses savings, 0 = households choose',
@@ -279,6 +291,16 @@ $else
 $error Unknown value for --savings. Use planner or euler.
 $endif
 
+* carbon budget over the whole horizon or at every period (see top of the file)
+$ifthen "%budget_path%"=="0"
+sw_budget_path = 0;
+$elseif "%budget_path%"=="1"
+sw_budget_path = 1;
+$else
+$error Unknown value for --budget_path. Use 0 or 1.
+$endif
+$if not "%netneg%"=="0" $if not "%netneg%"=="1" $error Unknown value for --netneg. Use 0 or 1.
+
 * saving rate of every rule-of-thumb decile: htm_kappa(d) percent of the saving rate on a balanced growth path (K/Y = k_y0).
 * htm_kappa(d) is --htm_kappa for all deciles; a decile can get its own value with --htm_kappa_d<k>. Only used for deciles in htm.
 Parameters htm_kappa(d) 'saving rate of a rule-of-thumb decile in percent of the balanced-growth saving rate',
@@ -392,6 +414,7 @@ MIU.up(t) = 1;
 MIU.fx(t)$(%nocarbon% = 1) = 0;        #fiscal sanity checks without any climate policy
 E_CDR.fx(t)$(%nocarbon% = 1) = 0;
 E_CDR.fx(t)$(%cdr% = 0) = 0;        #--cdr=0: no carbon removal, abatement and carbon price stay
+E.lo(t)$(%netneg% = 0) = 0;         #--netneg=0: no net negative emissions (E = E_RES - E_CDR >= 0), CDR only offsets residual emissions of the same period
 * capital tax: fixed to tau_k0, or (--ktax=free) chosen by the government between 0 and 1 (one constant rate, see eq_tau_const)
 TAU_K.fx(t)$(not sw_ktax_free) = tau_k0;
 TAU_K.lo(t)$(sw_ktax_free) = 0;
@@ -440,7 +463,8 @@ Equations
         eq_total_income 'total income',
         eq_res_emissions 'residual emissions',
         eq_total_emissions 'total emissions',
-        eq_carbon_budget 'carbon budget',
+        eq_carbon_budget 'carbon budget over the whole horizon',
+        eq_carbon_budget_path 'carbon budget on the cumulative emissions up to every period',
         eq_cap_and_trade 'cap and trade',
         eq_cdr_cost 'cost of carbon removal',
         eq_emi_cost 'cost of emission reduction',
@@ -551,7 +575,10 @@ eq_total_emissions(t).. E(t) =E= E_RES(t) - E_CDR(t);
 
 
 *** CLIMATE policy CONSTRAINTS
-eq_carbon_budget..      sum(t,E(t)) =L= carbon_budget;
+* --budget_path=0: the total over the horizon stays under the budget (with --netneg=1 cumulative emissions may overshoot in between)
+eq_carbon_budget$(not sw_budget_path)..  sum(t,E(t)) =L= carbon_budget;
+* --budget_path=1: the cumulative emissions up to every period stay under the budget
+eq_carbon_budget_path(t)$(sw_budget_path)..  sum(tt$(ord(tt) le ord(t)), E(tt)) =L= carbon_budget;
 eq_cap_and_trade(t)..   E(t) =L= ets(t);
 
 
@@ -641,7 +668,7 @@ Set smk 'names of the summary numbers' / modelstat, solvestat, welfare, iota, et
         K_1, K_26, K_75, K_100, GDP_1, GDP_26, GDP_75, GDP_100, growth_gdp, growth_pc, KY_26, KY_75, savrate_26, savrate_75, sav_avg,
         RK_26, G_sum, G_min, TAXREV_26, C_d1_26, C_d2_26, C_d3_26, C_d1_75, C_d2_75, C_d3_75, Sdec_min, Sd1_min, Sd2_min, htm_n, s_htm_d1, tau_l, labor_phi, H_d1_75, H_d3_75, Hbar_75,
         E_total, MIU_max, PEMI_max, chk_profit, chk_gdp, chk_resource, chk_euler,
-        gshare, budget, bau_emi, cdr_on, carbrev_sum, cdrpay_sum, taxrev_sum, Ecdr_sum, tau_l_min, tau_l_max /;
+        gshare, budget, bau_emi, cdr_on, netneg, budget_path, carbrev_sum, cdrpay_sum, taxrev_sum, Ecdr_sum, tau_l_min, tau_l_max /;
 Parameters sm(smk) 'summary numbers of the run (decile columns assume ndec = 3)';
 sm('modelstat')   = sm_mod;
 sm('solvestat')   = sm_sol;
@@ -697,6 +724,8 @@ sm('gshare')      = %gshare%;      #non-cash spending in percent of the fixed GD
 sm('budget')      = carbon_budget;
 sm('bau_emi')     = bau_emissions;
 sm('cdr_on')      = %cdr%;
+sm('netneg')      = %netneg%;
+sm('budget_path') = %budget_path%;
 sm('carbrev_sum') = sum(trep, P_EMI.l(trep) * E_RES.l(trep));     #carbon revenue, summed over the reported periods
 sm('cdrpay_sum')  = sum(trep, P_CDR.l(trep) * E_CDR.l(trep));
 sm('taxrev_sum')  = sum(trep, TAX_REV.l(trep));
