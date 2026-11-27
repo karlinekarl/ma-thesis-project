@@ -1,0 +1,8 @@
+id=T05
+gov=10
+iota=0
+policy=on
+lever=labpath
+cdr=0
+cut=80
+options=--savings=euler --horizon=200 --labor_elas=50 --taxrec=equal --recycle=equal --capskew=0 --gfloor=1 --borrow=0 --htm_n=0 --gshare=10 --iota=0 --cdr=0 --budget_cut=80 --ktax=fixed --tau_k=0 --ltax=path

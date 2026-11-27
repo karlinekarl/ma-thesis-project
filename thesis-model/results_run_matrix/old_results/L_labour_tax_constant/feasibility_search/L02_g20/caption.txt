@@ -1,0 +1,1 @@
+Run L02_g20 | gov. expenditure 20% of GDP | inequality aversion 0 | climate policy OFF (no budget, carbon tax available) | tax lever: labour tax free (capital tax 0) | CDR off
