@@ -1,6 +1,7 @@
 # Figures and run log for the run matrix (run_matrix.sh). Needs only base R and ggplot2.
 # Usage: Rscript plot_matrix.R <results_dir> <ID>            one run: figure + caption + row in run_log.md
 #        Rscript plot_matrix.R <results_dir> panel <A|B|C|D|E>   panel figures of a block (the 4 grid points as panels), from the runs that exist
+#        Rscript plot_matrix.R <results_dir> matrix <try folder>   the 2x2 matrix (inequality aversion x CDR off/on) of one try folder: prices, emissions, taxes (with and without the carbon tax) until 2100
 library(ggplot2)
 args <- commandArgs(trailingOnly = TRUE)
 res  <- args[1]
@@ -283,5 +284,98 @@ plot_tax_vs_price <- function(block) {
   cat("figure:", panel_path(f, block), "\n"); cat("caption:", note, "\n")
 }
 
-if (!(what %in% c("tax_vs_price", "panel")) && length(args) >= 3) RUN_OVERRIDE <- list(id = what, dir = normalizePath(args[3]))
-if (what == "tax_vs_price") plot_tax_vs_price(args[3]) else if (what == "panel" && args[3] == "A") plot_panel_A() else if (what == "panel") plot_panel(args[3]) else plot_run(what)
+## ---------------------------------------------------------------- 2x2 matrix of ONE try folder (inequality aversion x CDR off/on), cut at 2100
+## Usage: Rscript plot_matrix.R <results_dir> matrix <try folder>   e.g. results_run_matrix/E_capital_constant_labour_yearly/budget_320gt_nonetneg
+## Writes three figures into figures/<block folder>/<try>/:  matrix_prices.png, matrix_emissions.png, matrix_taxes.png
+END_YEAR <- 2100                  # the three matrix figures stop in this year (the single-run figures show YEARS periods)
+SIGMA <- 4e-4                     # carbon intensity of GDP (tCO2 per $) of the model: baseline emissions in Gt = SIGMA * GDP in bln$
+plot_matrix <- function(try_dir) {
+  try_dir <- normalizePath(try_dir)
+  dirs <- list.dirs(try_dir, recursive = FALSE, full.names = TRUE)
+  dirs <- dirs[file.exists(file.path(dirs, "settings.txt"))]
+  if (length(dirs) == 0) stop("no run folders in ", try_dir)
+  runs <- lapply(dirs, function(d) {
+    id <- sub("^id=", "", grep("^id=", readLines(file.path(d, "settings.txt")), value = TRUE))
+    RUN_OVERRIDE <<- list(id = id, dir = d)
+    r <- load_run(id); r$dir <- d; r })
+  RUN_OVERRIDE <<- NULL
+  ok <- sapply(runs, function(r) is_ok(r$sm) && !is.null(r$ts))
+  if (!all(ok)) message("runs left out (not optimal): ", paste(sapply(runs[!ok], function(r) r$s$id), collapse = ", "))
+  runs <- runs[ok]
+  if (length(runs) == 0) stop("no optimal runs in ", try_dir)
+  iotas <- sort(unique(sapply(runs, function(r) r$s$iota)))
+  ilab <- function(i) factor(paste("inequality aversion", i), levels = paste("inequality aversion", iotas))
+  clab <- function(c) factor(ifelse(c == 1, "CDR on", "CDR off"), levels = c("CDR off", "CDR on"))
+  rows <- do.call(rbind, lapply(runs, function(r) {
+    ts <- r$ts[r$ts$year <= END_YEAR, ]; s <- r$s
+    data.frame(id = s$id, iota = ilab(s$iota), cdr = clab(s$cdr), year = ts$year, P_EMI = ts$P_EMI, P_CDR = ts$P_CDR,
+               abated = SIGMA * ts$GDP * ts$MIU, E_CDR = ts$E_CDR, E_net = ts$E_RES - ts$E_CDR,
+               tau_l = 100 * ts$tau_l, tau_k = 100 * ts$tau_k)
+  }))
+  ## net-zero year of every run: first year with net emissions <= 0.1 Gt (NA if not reached by END_YEAR)
+  nz <- do.call(rbind, lapply(split(rows, rows$id), function(d) data.frame(iota = d$iota[1], cdr = d$cdr[1], id = d$id[1],
+          year = { y <- d$year[d$E_net <= 0.1]; if (length(y)) min(y) else NA })))
+  nz <- nz[!is.na(nz$year), ]
+  s1 <- runs[[1]]$s
+  note <- paste(strwrap(paste0("Runs ", paste(sort(sapply(runs, function(r) r$s$id)), collapse = ", "), " | gov. expenditure ", s1$gov, "% of GDP | ",
+                 "climate policy ", policy_txt(s1), " | tax lever: ", lever_label(s1$lever), " | net-negative emissions ",
+                 if (!is.null(s1$netneg) && s1$netneg == "1") "allowed" else "not allowed", " | until ", END_YEAR), 110), collapse = "\n")
+  block <- substr(basename(dirname(try_dir)), 1, 1)
+  out <- file.path(figure_dir(block), basename(try_dir)); dir.create(out, showWarnings = FALSE, recursive = TRUE)
+  xs <- scale_x_continuous(limits = c(min(rows$year), END_YEAR), breaks = seq(2025, END_YEAR, 25))
+  long <- function(sel, series, col) data.frame(iota = rows$iota[sel], cdr = rows$cdr[sel], year = rows$year[sel], series = series, value = rows[[col]][sel])
+
+  ## 1. carbon price (price of emission reduction) against the price of removal (CDR)
+  on <- rows$cdr == "CDR on"
+  d1 <- rbind(long(!on, "carbon price, CDR off", "P_EMI"), long(on, "carbon price, CDR on", "P_EMI"), long(on, "price of removal (CDR)", "P_CDR"))
+  d1$series <- factor(d1$series, levels = c("carbon price, CDR off", "carbon price, CDR on", "price of removal (CDR)"))
+  c1 <- c(pal[1], pal[3], pal[2]); names(c1) <- levels(d1$series)
+  g1 <- ggplot(d1, aes(year, value, colour = series, linetype = series)) + geom_line(linewidth = 0.8) + facet_wrap(~iota) + xs +
+    scale_colour_manual(values = c1, drop = FALSE) + scale_linetype_manual(values = c("dashed", "solid", "solid"), drop = FALSE) +
+    labs(x = NULL, y = "US$/tCO2", colour = NULL, linetype = NULL, caption = note,
+         title = "Carbon price (emission reduction) and price of carbon removal (CDR)")
+  ggsave(file.path(out, "matrix_prices.png"), g1, width = 10, height = 4.8, dpi = 150, bg = "white")
+
+  ## 2. abatement, CDR and total (net) emissions, with the net-zero year marked
+  d2 <- rbind(long(rep(TRUE, nrow(rows)), "abatement (abated emissions)", "abated"), long(on, "CDR (removal)", "E_CDR"),
+              long(rep(TRUE, nrow(rows)), "net emissions (residual - CDR)", "E_net"))
+  d2$series <- factor(d2$series, levels = c("abatement (abated emissions)", "CDR (removal)", "net emissions (residual - CDR)"))
+  c2 <- c(pal[1], pal[2], "grey20"); names(c2) <- levels(d2$series)
+  g2 <- ggplot(d2, aes(year, value, colour = series, linetype = series)) + geom_line(linewidth = 0.8) + xs +
+    geom_vline(data = nz, aes(xintercept = year), colour = "grey50", linetype = "dotted", linewidth = 0.5, inherit.aes = FALSE) +
+    geom_text(data = nz, aes(x = year, y = Inf, label = paste("net zero", year)), colour = "grey30", size = 3, hjust = 1.08, vjust = 1.6, inherit.aes = FALSE) +
+    facet_grid(cdr ~ iota) +
+    scale_colour_manual(values = c2, drop = FALSE) + scale_linetype_manual(values = c("solid", "dashed", "solid"), drop = FALSE) +
+    labs(x = NULL, y = "GtCO2/yr", colour = NULL, linetype = NULL, caption = note,
+         title = "Abatement, carbon removal (CDR) and total emissions")
+  ggsave(file.path(out, "matrix_emissions.png"), g2, width = 10, height = 7, dpi = 150, bg = "white")
+
+  ## 3a. labour tax (chosen every year) and capital tax (one constant rate)
+  all <- rep(TRUE, nrow(rows))
+  d3 <- rbind(long(all, "labour tax (chosen every year)", "tau_l"), long(all, "capital tax (one constant rate)", "tau_k"))
+  d3$series <- factor(d3$series, levels = c("labour tax (chosen every year)", "capital tax (one constant rate)"))
+  c3 <- c(pal[2], pal[1]); names(c3) <- levels(d3$series)
+  g3 <- ggplot(d3, aes(year, value, colour = series, linetype = series)) + geom_line(linewidth = 0.8) + xs + expand_limits(y = 0) +
+    facet_grid(cdr ~ iota) +
+    scale_colour_manual(values = c3, drop = FALSE) + scale_linetype_manual(values = c("solid", "dashed"), drop = FALSE) +
+    labs(x = NULL, y = "tax rate (%)", colour = NULL, linetype = NULL, caption = note, title = "Labour and capital tax rates")
+  ggsave(file.path(out, "matrix_taxes.png"), g3, width = 10, height = 7, dpi = 150, bg = "white")
+
+  ## 3b. the same with the carbon tax (= carbon price on residual emissions) added on a right axis in US$/tCO2
+  k <- 10^round(log10(max(rows$P_EMI) / max(c(rows$tau_l, rows$tau_k))))      # US$/tCO2 per percentage point: the carbon price is drawn as price / k on the % axis
+  d3c <- rbind(d3, transform(long(all, "carbon tax (right axis)", "P_EMI"), value = value / k))
+  d3c$series <- factor(d3c$series, levels = c(levels(d3$series), "carbon tax (right axis)"))
+  c3c <- c(pal[2], pal[1], pal[3]); names(c3c) <- levels(d3c$series)
+  g3c <- ggplot(d3c, aes(year, value, colour = series, linetype = series)) + geom_line(linewidth = 0.8) + xs + expand_limits(y = 0) +
+    scale_y_continuous(name = "tax rate (%)", sec.axis = sec_axis(~ . * k, name = "carbon tax = carbon price (US$/tCO2)")) +
+    facet_grid(cdr ~ iota) +
+    scale_colour_manual(values = c3c, drop = FALSE) + scale_linetype_manual(values = c("solid", "dashed", "dotdash"), drop = FALSE) +
+    labs(x = NULL, colour = NULL, linetype = NULL, caption = note, title = "Labour tax, capital tax and carbon tax")
+  ggsave(file.path(out, "matrix_taxes_with_carbon_tax.png"), g3c, width = 10, height = 7, dpi = 150, bg = "white")
+
+  cat("figures written to", out, "(matrix_prices.png, matrix_emissions.png, matrix_taxes.png, matrix_taxes_with_carbon_tax.png)\n")
+  cat("net-zero year:", paste0(nz$id, " ", nz$year, collapse = ", "), "\n")
+}
+
+if (!(what %in% c("tax_vs_price", "panel", "matrix")) && length(args) >= 3) RUN_OVERRIDE <- list(id = what, dir = normalizePath(args[3]))
+if (what == "matrix") plot_matrix(args[3]) else if (what == "tax_vs_price") plot_tax_vs_price(args[3]) else if (what == "panel" && args[3] == "A") plot_panel_A() else if (what == "panel") plot_panel(args[3]) else plot_run(what)
