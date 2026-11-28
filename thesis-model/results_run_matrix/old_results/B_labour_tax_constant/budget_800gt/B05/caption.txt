@@ -1,0 +1,1 @@
+Run B05 | gov. expenditure 10% of GDP | inequality aversion 0 | climate policy ON (budget = 20 years of current emissions, 800 Gt) | tax lever: labour tax free (capital tax 0) | CDR off

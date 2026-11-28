@@ -1,0 +1,1 @@
+Run D01 | gov. expenditure 10% of GDP | inequality aversion 0 | climate policy OFF (no budget, carbon tax available) | tax lever: labour tax free by year (capital tax 0) | CDR off

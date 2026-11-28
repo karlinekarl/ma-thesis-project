@@ -1,1 +1,0 @@
-Run L08 | gov. expenditure 25% of GDP | inequality aversion 2 | climate policy ON (budget = 80% cut vs BAU) | tax lever: labour tax free (capital tax 0) | CDR off

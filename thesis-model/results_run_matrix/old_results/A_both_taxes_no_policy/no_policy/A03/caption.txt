@@ -1,0 +1,1 @@
+Run A03 | gov. expenditure 30% of GDP | inequality aversion 0 | climate policy OFF (no budget, carbon tax available) | tax lever: capital + labour tax free | CDR off
