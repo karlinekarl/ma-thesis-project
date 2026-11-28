@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run driver for the supervisor's run matrix (meeting 2026-11-19). ONE run per call.
 # Usage: ./run_matrix.sh <ID> [compile]      (extra runs: <ID>_g<x>, e.g. B02_g20 = B02 with spending x % of GDP)
-#   <ID>     A01-A10, B01-B12, D01-D12, E01-E04 (see the table below). Blocks are lettered in the order they were run (renamed 2026-11-28): A = old R, B = old L, C = old K, D = old T, E = old B
+#   <ID>     A01-A10, B01-B12, D01-D12, E01-E04, F01-F04 (see the table below). Blocks are lettered in the order they were run (renamed 2026-11-28): A = old R, B = old L, C = old K, D = old T, E = old B, F = new
 #   compile  only check that the model compiles with these settings (no solve, no figures)
 # Output: results_run_matrix/<block folder>/<try>/<ID>/ (gams log, .lst, summary and time-series csv, settings.txt), figure run_<ID>_<description>.png (in results_run_matrix/figures/<block folder>/ for policy runs, i.e. try budget_800gt, otherwise in the run folder) and
 #         one row in results_run_matrix/run_log.md (figure and log row are made by plot_matrix.R).
@@ -20,6 +20,8 @@
 #   E01-E04  2x2 matrix with capital tax AND labour tax available (2026-11-28): climate policy on, government spending 10 % of GDP, capital tax chosen by the government as ONE constant rate (by model design) and
 #            labour tax chosen separately for EVERY YEAR (--ktax=free --ltax=path). E01: iota 0, CDR off | E02: iota 2, CDR off | E03: iota 0, CDR on | E04: iota 2, CDR on.
 #            Carbon budget 320 Gt:  BUDGET_YEARS=8 ./run_matrix.sh E01   (8 x 40 Gt; results in E_capital_constant_labour_yearly/budget_320gt_nonetneg/)
+#   F01-F04  as E01-E04 (same 2x2 grid, 10 % spending, 320 Gt), but the capital tax is ALSO chosen separately for every year (--ktax=path --ltax=path), like the labour tax.
+#            F01: iota 0, CDR off | F02: iota 2, CDR off | F03: iota 0, CDR on | F04: iota 2, CDR on.  BUDGET_YEARS=8 ./run_matrix.sh F01   (results in F_both_taxes_yearly/budget_320gt_nonetneg/)
 #   C01-C12  DROPPED (decision 2026-11-24): capital tax alone cannot fund even 10% spending (C01 locally infeasible, kept in results_run_matrix/C01 and run_log.md)
 # Carbon budget with climate policy = BUDGET_YEARS years of current emissions (supervisor, 2026-11-24): 20 x the 40 Gt of the first period = 800 GtCO2 over the whole horizon.
 # Earlier results used a percent cut of the business-as-usual emissions (50 % first, then 80 %); those runs keep their settings (cut=...) in results_run_matrix/<ID>/settings.txt
@@ -28,6 +30,8 @@
 # Net negative emissions and budget path (switches of the model, added 2026-11-27). Set with environment variables, e.g.  NETNEG=1 BUDGET_PATH=1 ./run_matrix.sh B09
 #   NETNEG=0|1       0 (default): no net negative emissions (E >= 0 in every period). 1: net negative emissions allowed (all results made until 2026-11-27 are of this type)
 #   BUDGET_PATH=0|1  0 (default): the budget limits the total over the horizon (overshoot possible if NETNEG=1). 1: cumulative emissions under the budget at every period
+#   KTAX_MAX=<x>     upper limit of the capital tax rate (0 to 1, default 1 = no cap), e.g. KTAX_MAX=0.5 BUDGET_YEARS=8 ./run_matrix.sh F01 (= "F.1": F with the capital tax capped at 50 %, folder ..._ktaxmax50)
+#   KTAX_FIRST=<x>   fix the capital tax of the first year (2026) at x (0 to 1), e.g. KTAX_FIRST=0.2 BUDGET_YEARS=8 ./run_matrix.sh F02 (folder ..._ktaxfirst20). Default: not fixed
 #   Folders: runs with climate policy on and NETNEG=0 go to <try>_nonetneg (e.g. budget_800gt_nonetneg), BUDGET_PATH=1 adds _cumbudget, so the variants do not overwrite each other.
 #   Runs without climate policy keep their folder (the budget never binds there, the switches change nothing).
 # "No climate policy" = carbon budget of 1e6 GtCO2 (never binds); the carbon tax stays available, so the model may still use it to raise revenue.
@@ -68,6 +72,11 @@ case "$block" in
     GOV=10; POL=on; LEV=kconst_lpath
     IOTA=$(( ( (num - 1) % 2 ) * 2 ))      # E01, E03: iota 0 | E02, E04: iota 2
     CDR=$(( (num - 1) / 2 )) ;;            # E01, E02: CDR off | E03, E04: CDR on
+  F)
+    [[ $num -ge 1 && $num -le 4 ]] || { echo "unknown ID $ID"; exit 1; }
+    GOV=10; POL=on; LEV=kpath_lpath
+    IOTA=$(( ( (num - 1) % 2 ) * 2 ))      # F01, F03: iota 0 | F02, F04: iota 2
+    CDR=$(( (num - 1) / 2 )) ;;            # F01, F02: CDR off | F03, F04: CDR on
   *) echo "unknown ID $ID"; exit 1 ;;
 esac
 
@@ -78,22 +87,31 @@ OPTS="--savings=euler --horizon=200 --labor_elas=50 --taxrec=equal --recycle=equ
 NETNEG=${NETNEG:-0}; BUDGET_PATH=${BUDGET_PATH:-0}
 [[ $NETNEG == 0 || $NETNEG == 1 ]] || { echo "NETNEG must be 0 or 1"; exit 1; }
 [[ $BUDGET_PATH == 0 || $BUDGET_PATH == 1 ]] || { echo "BUDGET_PATH must be 0 or 1"; exit 1; }
+KTAX_MAX=${KTAX_MAX:-1}
+[[ $KTAX_MAX =~ ^(0?\.[0-9]+|1|1\.0+)$ ]] || { echo "KTAX_MAX must be a number between 0 and 1, e.g. 0.5"; exit 1; }
+[[ $KTAX_MAX != 1 ]] && OPTS="$OPTS --ktax_max=$KTAX_MAX"
+KTAX_FIRST=${KTAX_FIRST:--1}
+[[ $KTAX_FIRST == -1 || $KTAX_FIRST =~ ^(0?\.[0-9]+|0|1|1\.0+)$ ]] || { echo "KTAX_FIRST must be a number between 0 and 1, e.g. 0.2"; exit 1; }
+[[ $KTAX_FIRST != -1 ]] && OPTS="$OPTS --ktax_first=$KTAX_FIRST"
 OPTS="$OPTS --gshare=$GOV --iota=$IOTA --cdr=$CDR --netneg=$NETNEG --budget_path=$BUDGET_PATH"
 if [[ $POL == off ]]; then OPTS="$OPTS --carbon_budget=1e6"; else OPTS="$OPTS --budget_years=$BUDGET_YEARS"; fi
 case $LEV in
   both) OPTS="$OPTS --ktax=free --ltax=free" ;;
   lab)  OPTS="$OPTS --ktax=fixed --tau_k=0 --ltax=free" ;;
   labpath) OPTS="$OPTS --ktax=fixed --tau_k=0 --ltax=path" ;;
+  kpath_lpath) OPTS="$OPTS --ktax=path --ltax=path" ;;       # capital tax: one rate per year | labour tax: one rate per year
   kconst_lpath) OPTS="$OPTS --ktax=free --ltax=path" ;;      # capital tax: one constant rate | labour tax: one rate per year
   cap)  OPTS="$OPTS --ktax=free --ltax=fixed --tau_l=0" ;;
 esac
 
 # folder layout: results_run_matrix/<block folder>/<try>/<ID>; the try is no_policy, budget_<Gt>gt (policy on) or feasibility_search (extra runs <ID>_g<x>)
-case $block in A) BLOCKDIR=A_both_taxes_no_policy;; B) BLOCKDIR=B_labour_tax_constant;; C) BLOCKDIR=C_capital_tax;; D) BLOCKDIR=D_labour_tax_yearly;; E) BLOCKDIR=E_capital_constant_labour_yearly;; esac
+case $block in A) BLOCKDIR=A_both_taxes_no_policy;; B) BLOCKDIR=B_labour_tax_constant;; C) BLOCKDIR=C_capital_tax;; D) BLOCKDIR=D_labour_tax_yearly;; E) BLOCKDIR=E_capital_constant_labour_yearly;; F) BLOCKDIR=F_both_taxes_yearly;; esac
 if [[ -n $GOVX ]]; then TRYDIR=feasibility_search; elif [[ $POL == off ]]; then TRYDIR=no_policy; else TRYDIR="budget_$((BUDGET_YEARS * 40))gt"; fi
 if [[ $POL == on ]]; then
   [[ $NETNEG == 0 ]] && TRYDIR="${TRYDIR}_nonetneg"
   [[ $BUDGET_PATH == 1 ]] && TRYDIR="${TRYDIR}_cumbudget"
+  [[ $KTAX_FIRST != -1 ]] && TRYDIR="${TRYDIR}_ktaxfirst$(awk "BEGIN{printf \"%d\", $KTAX_FIRST*100}")"
+  [[ $KTAX_MAX != 1 ]] && TRYDIR="${TRYDIR}_ktaxmax$(awk "BEGIN{printf \"%d\", $KTAX_MAX*100}")"
 fi
 OUT="$HERE/results_run_matrix/$BLOCKDIR/$TRYDIR/$ID"
 # earlier results are never overwritten by accident
@@ -112,6 +130,8 @@ budget_years=$BUDGET_YEARS
 budget_gt=$((BUDGET_YEARS * 40))
 netneg=$NETNEG
 budget_path=$BUDGET_PATH
+ktax_max=$KTAX_MAX
+ktax_first=$KTAX_FIRST
 options=$OPTS
 EOF
 

@@ -25,7 +25,11 @@ $if not set savings $set savings euler
 
 *** SCENARIO SWITCHES (used for the fiscal sanity checks, all defaults = behaviour as before)
 * --tau_k=<x>         fixed capital tax rate (0 to 1), used when --ktax=fixed
-* --ktax=fixed|free   fixed (default): tax rate = tau_k. free: the government chooses ONE constant rate for all periods, between 0 and 1
+* --ktax=fixed|free|path   fixed (default): tax rate = tau_k. free: the government chooses ONE constant rate for all periods, between 0 and 1.
+*                     path: the government chooses the rate separately for every year (0 to 1), as --ltax=path does for the labour tax
+* --ktax_max=<x>     upper limit of the chosen capital tax rate (default 1 = 100 %), used when --ktax=free or path; e.g. --ktax_max=0.5 caps it at 50 %
+* --ktax_first=<x>   fix the capital tax of the first year (2026) at x (0 to 1), used when --ktax=path or free; default -1 = not fixed, the government chooses it.
+*                     The first-year tax falls on the capital stock that already exists and no household decision depends on it.
 * --taxrec=<option>   who receives the tax revenue (capital and labour tax):
 *     existing (default): in the shares of the existing government transfers h0
 *     equal:              an equal amount to every decile
@@ -74,6 +78,8 @@ $if not set cdr $set cdr 1
 $if not set netneg $set netneg 0
 $if not set budget_path $set budget_path 0
 $if not set tau_k $set tau_k 0
+$if not set ktax_max $set ktax_max 1
+$if not set ktax_first $set ktax_first -1
 $if not set ktax $set ktax fixed
 $if not set taxrec $set taxrec existing
 $if not set iota $set iota 1.45
@@ -133,7 +139,10 @@ Scalars alpha 'capital share in Cobb-Douglas production' /0.3/,
         K0    'initial capital stock in bln$ (calibrated below)',
         k_term 'minimum capital-output ratio K/Y in every period and after the last period' /2.75/,
         tau_k0 'capital tax rate on the return net of depreciation (input when --ktax=fixed; 0 = no capital tax)' /%tau_k%/,
-        sw_ktax_free 'switch set below from --ktax: 1 = the government chooses the capital tax, 0 = fixed to tau_k0',
+        ktax_max 'upper limit of the capital tax rate when the government chooses it (--ktax_max, default 1)' /%ktax_max%/,
+        ktax_first 'capital tax fixed in the first year (--ktax_first; -1 = not fixed)' /%ktax_first%/,
+        sw_ktax_free 'switch set below from --ktax: 1 = the government chooses the capital tax (free or path), 0 = fixed to tau_k0',
+        sw_ktax_path 'switch set below from --ktax: 1 = the chosen capital tax may differ between years (path), 0 = one constant rate',
         sw_taxneutral 'switch set below from --taxrec: 1 = every decile gets back the tax it paid',
         sw_budget_path 'switch set below from --budget_path: 1 = carbon budget on the cumulative emissions at every period, 0 = one constraint on the total over the horizon',
         sw_logwelf 'switch: 1 if iota = 1 (log aggregation across deciles)',
@@ -269,12 +278,16 @@ $error Unknown value for --taxrec. Use existing, equal or neutral.
 $endif
 
 * capital tax: fixed to tau_k0 or chosen by the government (see top of the file)
+sw_ktax_path = 0;
 $ifthen "%ktax%"=="fixed"
 sw_ktax_free = 0;
 $elseif "%ktax%"=="free"
 sw_ktax_free = 1;
+$elseif "%ktax%"=="path"
+sw_ktax_free = 1;
+sw_ktax_path = 1;
 $else
-$error Unknown value for --ktax. Use fixed or free.
+$error Unknown value for --ktax. Use fixed, free or path.
 $endif
 
 * inequality aversion of exactly 1 means log utility across deciles (the power formula divides by 1 - iota)
@@ -415,10 +428,11 @@ MIU.fx(t)$(%nocarbon% = 1) = 0;        #fiscal sanity checks without any climate
 E_CDR.fx(t)$(%nocarbon% = 1) = 0;
 E_CDR.fx(t)$(%cdr% = 0) = 0;        #--cdr=0: no carbon removal, abatement and carbon price stay
 E.lo(t)$(%netneg% = 0) = 0;         #--netneg=0: no net negative emissions (E = E_RES - E_CDR >= 0), CDR only offsets residual emissions of the same period
-* capital tax: fixed to tau_k0, or (--ktax=free) chosen by the government between 0 and 1 (one constant rate, see eq_tau_const)
+* capital tax: fixed to tau_k0, or (--ktax=free) chosen by the government between 0 and ktax_max (default 1; one constant rate, see eq_tau_const), or (--ktax=path) one rate per year
 TAU_K.fx(t)$(not sw_ktax_free) = tau_k0;
 TAU_K.lo(t)$(sw_ktax_free) = 0;
-TAU_K.up(t)$(sw_ktax_free) = 1;
+TAU_K.up(t)$(sw_ktax_free) = ktax_max;
+TAU_K.fx('1')$(sw_ktax_free and ktax_first >= 0) = ktax_first;        #--ktax_first: the rate of the first year is an input
 TAU_K.l(t) = tau_k0;
 * labour tax: fixed to tau_l_fixed, or (--ltax=free) chosen by the government (one constant rate for all deciles and periods, see eq_tau_l_const).
 * Without labour supply (--labor_elas=0) it is a lump sum and a free rate would run to its upper bound; the bound 0.95 keeps the net wage positive.
@@ -559,7 +573,7 @@ eq_consumption(t,d)..   C(t,d) =E= Y(t,d) - S_DEC(t,d);
 eq_tax_revenue(t)..     TAX_REV(t) =E= TAU_K(t) * (RK(t) - delta) * K(t) + sum(d, TAU_L(t,d) * WAGE(t) * L(t) * lab_share(d) * HOURS(t,d));
 eq_tax_paid(t,d)..      TAX_PAID(t,d) =E= TAU_K(t) * (RK(t) - delta) * K_DEC(t,d) + TAU_L(t,d) * WAGE(t) * L(t) * lab_share(d) * HOURS(t,d);
 * free capital tax: the government chooses one rate that holds in all periods (as in the reference model, ktax_path = const)
-eq_tau_const(t)$(sw_ktax_free and ord(t) > 1)..  TAU_K(t) =E= TAU_K('1');
+eq_tau_const(t)$(sw_ktax_free and not sw_ktax_path and ord(t) > 1)..  TAU_K(t) =E= TAU_K('1');      # --ktax=path: no such equation, one rate per year
 * free labour tax: one flat rate for all deciles and periods (a rate that differs by decile, e.g. the measured progressive schedule, can later be
 * a multiplier on the tau_l0(d) shape, as in the reference model)
 eq_tau_l_const(t,d)$(sw_ltax_free and not sw_ltax_path and (ord(t) > 1 or ord(d) > 1))..  TAU_L(t,d) =E= TAU_L('1','d1');

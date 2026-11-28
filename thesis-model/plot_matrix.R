@@ -11,7 +11,7 @@ what <- args[2]
 # Figures: the figure of a run of the current budget (try folder budget_800gt) and the L and T panels are written into results_run_matrix/figures/<block folder>/;
 # the figures of all other runs go into their run folder, the A panels into results_run_matrix/A_both_taxes_no_policy/panels/.
 figure_dir <- function(block) { d <- file.path(res, "figures", block_dir(block)); dir.create(d, showWarnings = FALSE, recursive = TRUE); d }
-block_dir <- function(b) c(A = "A_both_taxes_no_policy", B = "B_labour_tax_constant", C = "C_capital_tax", D = "D_labour_tax_yearly", E = "E_capital_constant_labour_yearly")[[b]]
+block_dir <- function(b) c(A = "A_both_taxes_no_policy", B = "B_labour_tax_constant", C = "C_capital_tax", D = "D_labour_tax_yearly", E = "E_capital_constant_labour_yearly", F = "F_both_taxes_yearly")[[b]]
 RUN_OVERRIDE <- NULL     # single-run mode with a third argument: the run folder is given by run_matrix.sh (the same ID can exist in several budget folders)
 find_dir <- function(ids) {
   d <- list.dirs(res, recursive = TRUE, full.names = TRUE)
@@ -53,16 +53,19 @@ read_settings <- function(id) {
 # policy strength: years of current emissions (runs with --budget_years) or a percent cut of the BAU emissions (older runs with --budget_cut)
 policy_txt   <- function(s) if (!is.null(s$budget_years)) paste0("budget = ", s$budget_years, " years of current emissions, ", s$budget_gt, " Gt") else paste0("budget = ", s$cut, "% cut vs BAU")
 policy_short <- function(s) if (!is.null(s$budget_years)) paste0(s$budget_years, " years, ", s$budget_gt, " Gt") else paste0(s$cut, "% cut")
+lever_txt <- function(s) paste0(lever_label(s$lever), if (!is.null(s$ktax_max) && as.numeric(s$ktax_max) < 1) paste0(", capital tax capped at ", 100 * as.numeric(s$ktax_max), "%") else "",
+                                if (!is.null(s$ktax_first) && as.numeric(s$ktax_first) >= 0) paste0(", capital tax in 2026 fixed at ", 100 * as.numeric(s$ktax_first), "%") else "")
 lever_label <- function(l) c(both = "capital + labour tax free", lab = "labour tax free (capital tax 0)",
                              cap = "capital tax free (labour tax 0)",
                              labpath = "labour tax free by year (capital tax 0)",
-                             kconst_lpath = "capital tax free (one constant rate) + labour tax free by year")[[l]]
+                             kconst_lpath = "capital tax free (one constant rate) + labour tax free by year",
+                             kpath_lpath = "capital tax free by year + labour tax free by year")[[l]]
 caption_of <- function(s)
   paste0("Run ", s$id, " | gov. expenditure ", s$gov, "% of GDP | inequality aversion ", s$iota,
          " | climate policy ", if (s$policy == "on") paste0("ON (", policy_txt(s), ")") else "OFF (no budget, carbon tax available)",
-         " | tax lever: ", lever_label(s$lever), " | CDR ", if (s$cdr == 1) "on" else "off")
+         " | tax lever: ", lever_txt(s), " | CDR ", if (s$cdr == 1) "on" else "off")
 short_desc <- function(s)
-  paste0(c(both = "capital-labour", lab = "labour", cap = "capital", labpath = "labourpath", kconst_lpath = "capconst-labourpath")[[s$lever]], "_gov", s$gov, "_iota", s$iota,
+  paste0(c(both = "capital-labour", lab = "labour", cap = "capital", labpath = "labourpath", kconst_lpath = "capconst-labourpath", kpath_lpath = "bothyearly")[[s$lever]], "_gov", s$gov, "_iota", s$iota,
          "_policy", s$policy, if (s$policy == "on") (if (!is.null(s$budget_years)) paste0(s$budget_gt, "gt") else s$cut) else "", "_cdr", if (s$cdr == 1) "on" else "off")
 status_text <- function(sm) sprintf("modelstat %g (%s), solvestat %g", sm$modelstat,
   switch(as.character(sm$modelstat), "1" = "optimal", "2" = "locally optimal", "4" = "infeasible", "5" = "locally infeasible",
@@ -93,8 +96,8 @@ plot_run <- function(id) {
     ts$pct <- 100 / ts$gdp_ref                               # % of the fixed GDP path
     mk <- function(panel, series, y) data.frame(year = ts$year, panel = panel, series = series, value = y)
     d <- rbind(
-      if (s$lever %in% c("both", "cap", "kconst_lpath")) mk("Tax rates (%)", "capital tax (constant rate)", 100 * ts$tau_k),
-      if (s$lever %in% c("both", "lab", "labpath", "kconst_lpath")) mk("Tax rates (%)", "labour tax", 100 * ts$tau_l),
+      if (s$lever %in% c("both", "cap", "kconst_lpath", "kpath_lpath")) mk("Tax rates (%)", if (s$lever == "kpath_lpath") "capital tax (chosen every year)" else "capital tax (constant rate)", 100 * ts$tau_k),
+      if (s$lever %in% c("both", "lab", "labpath", "kconst_lpath", "kpath_lpath")) mk("Tax rates (%)", "labour tax", 100 * ts$tau_l),
       mk("Carbon price (US$/tCO2)", "carbon price (residual emissions)", ts$P_EMI),
       if (s$cdr == 1) mk("Carbon price (US$/tCO2)", "price of removal (CDR)", ts$P_CDR),
       mk("Revenue and use (% of GDP path)", "carbon revenue", ts$pct * ts$carbon_rev),
@@ -136,7 +139,7 @@ plot_run <- function(id) {
   lines <- readLines(log)
   lines <- lines[!startsWith(lines, paste0("| ", run_name, " | ", folder, " |"))]     # only if this run folder is rerun on purpose (RERUN=1)
   row <- sprintf("| %s | %s | %g | %g | %s | %s | %s | %s | %s | %.4f | %s | %s |", run_name, folder, s$gov, s$iota,
-                 if (s$policy == "on") paste0("on (", policy_short(s), ")") else "off", lever_label(s$lever), if (s$cdr == 1) "on" else "off",
+                 if (s$policy == "on") paste0("on (", policy_short(s), ")") else "off", lever_txt(s), if (s$cdr == 1) "on" else "off",
                  netneg, status_text(sm), sm$welfare, key, fig_rel)
   writeLines(c(lines, row), log)
   cat("status:", status_text(sm), "| welfare", sm$welfare, "\n")
@@ -350,10 +353,11 @@ plot_matrix <- function(try_dir) {
          title = "Abatement, carbon removal (CDR) and total emissions")
   ggsave(file.path(out, "matrix_emissions.png"), g2, width = 10, height = 7, dpi = 150, bg = "white")
 
-  ## 3a. labour tax (chosen every year) and capital tax (one constant rate)
+  ## 3a. labour tax (chosen every year) and capital tax (one constant rate in block E, chosen every year in block F)
   all <- rep(TRUE, nrow(rows))
-  d3 <- rbind(long(all, "labour tax (chosen every year)", "tau_l"), long(all, "capital tax (one constant rate)", "tau_k"))
-  d3$series <- factor(d3$series, levels = c("labour tax (chosen every year)", "capital tax (one constant rate)"))
+  klab <- if (s1$lever == "kpath_lpath") paste0("capital tax (chosen every year", if (!is.null(s1$ktax_max) && as.numeric(s1$ktax_max) < 1) paste0(", cap ", 100 * as.numeric(s1$ktax_max), "%") else "", if (!is.null(s1$ktax_first) && as.numeric(s1$ktax_first) >= 0) paste0(", 2026 fixed at ", 100 * as.numeric(s1$ktax_first), "%") else "", ")") else "capital tax (one constant rate)"      # block F: capital tax by year, block E: one constant rate
+  d3 <- rbind(long(all, "labour tax (chosen every year)", "tau_l"), long(all, klab, "tau_k"))
+  d3$series <- factor(d3$series, levels = c("labour tax (chosen every year)", klab))
   c3 <- c(pal[2], pal[1]); names(c3) <- levels(d3$series)
   g3 <- ggplot(d3, aes(year, value, colour = series, linetype = series)) + geom_line(linewidth = 0.8) + xs + expand_limits(y = 0) +
     facet_grid(cdr ~ iota) +
