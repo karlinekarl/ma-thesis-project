@@ -1,6 +1,6 @@
 # Figures and run log for the run matrix (run_matrix.sh). Needs only base R and ggplot2.
 # Usage: Rscript plot_matrix.R <results_dir> <ID>            one run: figure + caption + row in run_log.md
-#        Rscript plot_matrix.R <results_dir> panel <L|K|R>   panel figures of a block (the 4 grid points as panels), from the runs that exist
+#        Rscript plot_matrix.R <results_dir> panel <A|B|C|D|E>   panel figures of a block (the 4 grid points as panels), from the runs that exist
 library(ggplot2)
 args <- commandArgs(trailingOnly = TRUE)
 res  <- args[1]
@@ -8,9 +8,10 @@ what <- args[2]
 # panel figures (all runs of a block together) go into results_run_matrix/panels/, the figure of a single run into its own folder results_run_matrix/<ID>/
 # folder layout: the data of a run is in results_run_matrix/<block folder>/<try>/<run ID>/. A run folder is found by its name (the run ID), wherever it lies below results_run_matrix/ (old results are in results_run_matrix/old_results/).
 # Figures: the figure of a run of the current budget (try folder budget_800gt) and the L and T panels are written into results_run_matrix/figures/<block folder>/;
-# the figures of all other runs go into their run folder, the R panels into results_run_matrix/R_both_taxes_no_policy/panels/.
+# the figures of all other runs go into their run folder, the A panels into results_run_matrix/A_both_taxes_no_policy/panels/.
 figure_dir <- function(block) { d <- file.path(res, "figures", block_dir(block)); dir.create(d, showWarnings = FALSE, recursive = TRUE); d }
-block_dir <- function(b) c(R = "R_both_taxes_no_policy", K = "K_capital_tax", L = "L_labour_tax_constant", T = "T_labour_tax_yearly")[[b]]
+block_dir <- function(b) c(A = "A_both_taxes_no_policy", B = "B_labour_tax_constant", C = "C_capital_tax", D = "D_labour_tax_yearly", E = "E_capital_constant_labour_yearly")[[b]]
+RUN_OVERRIDE <- NULL     # single-run mode with a third argument: the run folder is given by run_matrix.sh (the same ID can exist in several budget folders)
 find_dir <- function(ids) {
   d <- list.dirs(res, recursive = TRUE, full.names = TRUE)
   sapply(ids, function(id) {
@@ -18,13 +19,22 @@ find_dir <- function(ids) {
     if (length(m) > 1) m <- m[!grepl("/old_results/", m)]      # a run with the same ID outside old_results is the newer one
     if (length(m) == 1) m else NA_character_ })
 }
-run_dir <- function(id) { m <- find_dir(id); if (is.na(m)) stop("run folder of ", id, " not found (or not unique) below ", res); unname(m) }
+run_dir <- function(id) {
+  if (!is.null(RUN_OVERRIDE) && id == RUN_OVERRIDE$id) return(RUN_OVERRIDE$dir)
+  m <- find_dir(id); if (is.na(m)) stop("run folder of ", id, " not found (or not unique) below ", res); unname(m) }
 panel_path <- function(f, block) {
-  if (block != "R") return(file.path(figure_dir(block), f))
+  if (block != "A") return(file.path(figure_dir(block), f))
   d <- file.path(res, block_dir(block), "panels"); dir.create(d, showWarnings = FALSE, recursive = TRUE); file.path(d, f)
 }
-fig_dir <- function(id) { d <- run_dir(id); if (basename(dirname(d)) == "budget_800gt") figure_dir(substr(id, 1, 1)) else d }
-YEARS <- 100                                 # figures show the first 100 periods (was 50 until L09; 100 shows when CDR starts)
+fig_dir <- function(id) {
+  d <- run_dir(id); try <- basename(dirname(d))
+  if (try == "budget_800gt") return(figure_dir(substr(id, 1, 1)))
+  if (grepl("^budget_[0-9]+gt", try)) {                    # other budgets (e.g. budget_320gt_nonetneg): figures/<block folder>/<try>/
+    f <- file.path(figure_dir(substr(id, 1, 1)), try); dir.create(f, showWarnings = FALSE, recursive = TRUE); return(f)
+  }
+  d
+}
+YEARS <- 100                                 # figures show the first 100 periods (was 50 until B09; 100 shows when CDR starts)
 
 ## colour-blind safe colours (Okabe-Ito) and line types, so that colour is never the only cue
 pal <- c("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9")
@@ -44,13 +54,14 @@ policy_txt   <- function(s) if (!is.null(s$budget_years)) paste0("budget = ", s$
 policy_short <- function(s) if (!is.null(s$budget_years)) paste0(s$budget_years, " years, ", s$budget_gt, " Gt") else paste0(s$cut, "% cut")
 lever_label <- function(l) c(both = "capital + labour tax free", lab = "labour tax free (capital tax 0)",
                              cap = "capital tax free (labour tax 0)",
-                             labpath = "labour tax free by year (capital tax 0)")[[l]]
+                             labpath = "labour tax free by year (capital tax 0)",
+                             kconst_lpath = "capital tax free (one constant rate) + labour tax free by year")[[l]]
 caption_of <- function(s)
   paste0("Run ", s$id, " | gov. expenditure ", s$gov, "% of GDP | inequality aversion ", s$iota,
          " | climate policy ", if (s$policy == "on") paste0("ON (", policy_txt(s), ")") else "OFF (no budget, carbon tax available)",
          " | tax lever: ", lever_label(s$lever), " | CDR ", if (s$cdr == 1) "on" else "off")
 short_desc <- function(s)
-  paste0(c(both = "capital-labour", lab = "labour", cap = "capital", labpath = "labourpath")[[s$lever]], "_gov", s$gov, "_iota", s$iota,
+  paste0(c(both = "capital-labour", lab = "labour", cap = "capital", labpath = "labourpath", kconst_lpath = "capconst-labourpath")[[s$lever]], "_gov", s$gov, "_iota", s$iota,
          "_policy", s$policy, if (s$policy == "on") (if (!is.null(s$budget_years)) paste0(s$budget_gt, "gt") else s$cut) else "", "_cdr", if (s$cdr == 1) "on" else "off")
 status_text <- function(sm) sprintf("modelstat %g (%s), solvestat %g", sm$modelstat,
   switch(as.character(sm$modelstat), "1" = "optimal", "2" = "locally optimal", "4" = "infeasible", "5" = "locally infeasible",
@@ -81,8 +92,8 @@ plot_run <- function(id) {
     ts$pct <- 100 / ts$gdp_ref                               # % of the fixed GDP path
     mk <- function(panel, series, y) data.frame(year = ts$year, panel = panel, series = series, value = y)
     d <- rbind(
-      if (s$lever %in% c("both", "cap")) mk("Tax rates (%)", "capital tax", 100 * ts$tau_k),
-      if (s$lever %in% c("both", "lab", "labpath")) mk("Tax rates (%)", "labour tax", 100 * ts$tau_l),
+      if (s$lever %in% c("both", "cap", "kconst_lpath")) mk("Tax rates (%)", "capital tax (constant rate)", 100 * ts$tau_k),
+      if (s$lever %in% c("both", "lab", "labpath", "kconst_lpath")) mk("Tax rates (%)", "labour tax", 100 * ts$tau_l),
       mk("Carbon price (US$/tCO2)", "carbon price (residual emissions)", ts$P_EMI),
       if (s$cdr == 1) mk("Carbon price (US$/tCO2)", "price of removal (CDR)", ts$P_CDR),
       mk("Revenue and use (% of GDP path)", "carbon revenue", ts$pct * ts$carbon_rev),
@@ -111,16 +122,21 @@ plot_run <- function(id) {
   tl <- if (!is.null(sm$tau_l_max) && sm$tau_l_max - sm$tau_l_min > 1e-4) sprintf("%.1f-%.1f%%", 100 * sm$tau_l_min, 100 * sm$tau_l_max) else sprintf("%.1f%%", 100 * sm$tau_l)
   key <- sprintf("tau_k %.1f%%, tau_l %s; max carbon price %.0f; carbon rev. %.0f bln; CDR %.1f Gt; transfers min %.0f",
                  100 * sm$tau_k, tl, sm$PEMI_max, sm$carbrev_sum, sm$Ecdr_sum, sm$G_min)
+  ## one log row per RUN FOLDER (the same ID can exist in several budget folders): columns Run (folder name) and Folder (path below results_run_matrix/)
+  rd <- normalizePath(run_dir(id)); res_n <- normalizePath(res)
+  rel <- sub(paste0("^", res_n, "/"), "", rd); run_name <- basename(rd); folder <- dirname(rel)
+  netneg <- if (s$policy != "on") "-" else if (is.null(s$netneg)) "yes (made before the switch)" else if (s$netneg == "0") "no" else "yes"
+  fig_rel <- if (is.na(fig)) "none (run not optimal)" else sub(paste0("^", res_n, "/"), "", normalizePath(file.path(fig_dir(id), fig)))
   log <- file.path(res, "run_log.md")
   if (!file.exists(log))
-    writeLines(c("# Run log (one row per finished run; money in bln$, carbon price in US$/tCO2)", "",
-                 "| ID | Gov. exp. (% GDP) | iota | Climate policy | Tax lever | CDR | Solver status | Welfare | Key numbers | Figure |",
-                 "|---|---|---|---|---|---|---|---|---|---|"), log)
+    writeLines(c("# Run log (one row per finished run folder; money in bln$, carbon price in US$/tCO2)", "",
+                 "| Run | Folder | Gov. exp. (% GDP) | iota | Climate policy | Tax lever | CDR | Net-negative emissions | Solver status | Welfare | Key numbers | Figure |",
+                 "|---|---|---|---|---|---|---|---|---|---|---|---|"), log)
   lines <- readLines(log)
-  lines <- lines[!startsWith(lines, paste0("| ", id, " |"))]     # only if this ID is rerun on purpose (RERUN=1)
-  row <- sprintf("| %s | %g | %g | %s | %s | %s | %s | %.4f | %s | %s |", id, s$gov, s$iota,
+  lines <- lines[!startsWith(lines, paste0("| ", run_name, " | ", folder, " |"))]     # only if this run folder is rerun on purpose (RERUN=1)
+  row <- sprintf("| %s | %s | %g | %g | %s | %s | %s | %s | %s | %.4f | %s | %s |", run_name, folder, s$gov, s$iota,
                  if (s$policy == "on") paste0("on (", policy_short(s), ")") else "off", lever_label(s$lever), if (s$cdr == 1) "on" else "off",
-                 status_text(sm), sm$welfare, key, if (is.na(fig)) "none (run not optimal)" else fig)
+                 netneg, status_text(sm), sm$welfare, key, fig_rel)
   writeLines(c(lines, row), log)
   cat("status:", status_text(sm), "| welfare", sm$welfare, "\n")
   cat("figure:", if (is.na(fig)) "none" else file.path(fig_dir(id), fig), "\n")
@@ -180,9 +196,9 @@ plot_panel <- function(block) {
   cat("caption:", note, "\n")
 }
 
-## ---------------------------------------------------------------- panels of the R block (no climate policy, both taxes free)
-plot_panel_R <- function() {
-  ids <- sprintf("R%02d", 1:10)
+## ---------------------------------------------------------------- panels of the A block (no climate policy, both taxes free)
+plot_panel_A <- function() {
+  ids <- sprintf("A%02d", 1:10)
   ids <- ids[!is.na(find_dir(ids))]
   runs <- lapply(ids, load_run)
   info <- do.call(rbind, lapply(runs, function(r) data.frame(id = r$s$id, gov = r$s$gov, iota = r$s$iota, ok = is_ok(r$sm),
@@ -190,8 +206,8 @@ plot_panel_R <- function() {
   info$iota_lab <- paste("inequality aversion", info$iota)
   ok <- info[info$ok, ]
   bad <- info[!info$ok, ]
-  notrun <- setdiff(sprintf("R%02d", 1:10), ids)
-  note <- paste0("Block R | no climate policy (carbon tax available), CDR off | capital and labour tax both free | feasible: ",
+  notrun <- setdiff(sprintf("A%02d", 1:10), ids)
+  note <- paste0("Block A | no climate policy (carbon tax available), CDR off | capital and labour tax both free | feasible: ",
                  paste(ok$id, collapse = ", "), "; infeasible (no solution): ", paste(bad$id, collapse = ", "),
                  if (length(notrun)) paste0("; not run: ", paste(notrun, collapse = ", ")) else "", " | first ", YEARS, " years")
   note <- paste(strwrap(note, 105), collapse = "\n")
@@ -220,9 +236,9 @@ plot_panel_R <- function() {
   g4 <- line("transfers", "% of GDP path", "Cash transfers (lump sum, equal per person)")
   g5 <- line("E_RES", "GtCO2/yr", "Residual emissions without climate policy")
   for (nm in c("tax_rate", "carbon_price", "carbon_revenue", "transfers", "emissions"))
-    ggsave(panel_path(paste0("panel_R_", nm, ".png"), "R"), get(c(tax_rate = "g1", carbon_price = "g2", carbon_revenue = "g3",
+    ggsave(panel_path(paste0("panel_A_", nm, ".png"), "A"), get(c(tax_rate = "g1", carbon_price = "g2", carbon_revenue = "g3",
            transfers = "g4", emissions = "g5")[[nm]]), width = 9, height = 5, dpi = 150, bg = "white")
-  cat("panel figures written to", file.path(res, block_dir("R"), "panels"), "(panel_R_*.png)\n")
+  cat("panel figures written to", file.path(res, block_dir("A"), "panels"), "(panel_A_*.png)\n")
   cat("caption:", note, "\n")
 }
 
@@ -267,4 +283,5 @@ plot_tax_vs_price <- function(block) {
   cat("figure:", panel_path(f, block), "\n"); cat("caption:", note, "\n")
 }
 
-if (what == "tax_vs_price") plot_tax_vs_price(args[3]) else if (what == "panel" && args[3] == "R") plot_panel_R() else if (what == "panel") plot_panel(args[3]) else plot_run(what)
+if (!(what %in% c("tax_vs_price", "panel")) && length(args) >= 3) RUN_OVERRIDE <- list(id = what, dir = normalizePath(args[3]))
+if (what == "tax_vs_price") plot_tax_vs_price(args[3]) else if (what == "panel" && args[3] == "A") plot_panel_A() else if (what == "panel") plot_panel(args[3]) else plot_run(what)

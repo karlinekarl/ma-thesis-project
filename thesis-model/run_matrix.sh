@@ -1,28 +1,31 @@
 #!/bin/bash
 # Run driver for the supervisor's run matrix (meeting 2026-11-19). ONE run per call.
-# Usage: ./run_matrix.sh <ID> [compile]      (extra runs: <ID>_g<x>, e.g. L02_g20 = L02 with spending x % of GDP)
-#   <ID>     R01-R10, L01-L12, T01-T12 (see the table below)
+# Usage: ./run_matrix.sh <ID> [compile]      (extra runs: <ID>_g<x>, e.g. B02_g20 = B02 with spending x % of GDP)
+#   <ID>     A01-A10, B01-B12, D01-D12, E01-E04 (see the table below). Blocks are lettered in the order they were run (renamed 2026-11-28): A = old R, B = old L, C = old K, D = old T, E = old B
 #   compile  only check that the model compiles with these settings (no solve, no figures)
 # Output: results_run_matrix/<block folder>/<try>/<ID>/ (gams log, .lst, summary and time-series csv, settings.txt), figure run_<ID>_<description>.png (in results_run_matrix/figures/<block folder>/ for policy runs, i.e. try budget_800gt, otherwise in the run folder) and
 #         one row in results_run_matrix/run_log.md (figure and log row are made by plot_matrix.R).
 #         Results made up to 2026-11-24 are in results_run_matrix/old_results/ (same layout); new runs create new block folders next to it.
 #
 # RUN TABLE
-#   R01-R05  no climate policy, iota 0, government spending 10/20/30/40/50 % of GDP, capital AND labour tax free, CDR off
-#   R06-R10  the same with iota 2
-#   L01-L12  labour tax free (capital tax 0). Grid inside a block: (iota 0, 10%), (iota 0, 25%), (iota 2, 10%), (iota 2, 25%)
-#              (high level changed 50% -> 30% -> 25%: 50% and 30% were infeasible, see run_log.md; old results are in results_run_matrix/L02_gov50_infeasible and L02_gov30_infeasible)
-#              L01-L04: no climate policy, CDR off
-#              L05-L08: climate policy (carbon budget = BUDGET_YEARS years of current emissions = 800 Gt), CDR off
-#              L09-L12: climate policy, CDR on
-#   T01-T12  as L01-L12, but the labour tax is chosen separately for EVERY YEAR (--ltax=path) instead of one constant rate, so that it can follow the
-#            depleting carbon revenue (supervisor, 2026-11-24). Same grid, same settings as L; compare T with L and with the carbon tax over time
-#   K01-K12  DROPPED (decision 2026-11-24): capital tax alone cannot fund even 10% spending (K01 locally infeasible, kept in results_run_matrix/K01 and run_log.md)
+#   A01-A05  no climate policy, iota 0, government spending 10/20/30/40/50 % of GDP, capital AND labour tax free, CDR off
+#   A06-A10  the same with iota 2
+#   B01-B12  labour tax free (capital tax 0). Grid inside a block: (iota 0, 10%), (iota 0, 25%), (iota 2, 10%), (iota 2, 25%)
+#              (high level changed 50% -> 30% -> 25%: 50% and 30% were infeasible, see run_log.md; old results are in results_run_matrix/B02_gov50_infeasible and B02_gov30_infeasible)
+#              B01-B04: no climate policy, CDR off
+#              B05-B08: climate policy (carbon budget = BUDGET_YEARS years of current emissions = 800 Gt), CDR off
+#              B09-B12: climate policy, CDR on
+#   D01-D12  as B01-B12, but the labour tax is chosen separately for EVERY YEAR (--ltax=path) instead of one constant rate, so that it can follow the
+#            depleting carbon revenue (supervisor, 2026-11-24). Same grid, same settings as B; compare D with B and with the carbon tax over time
+#   E01-E04  2x2 matrix with capital tax AND labour tax available (2026-11-28): climate policy on, government spending 10 % of GDP, capital tax chosen by the government as ONE constant rate (by model design) and
+#            labour tax chosen separately for EVERY YEAR (--ktax=free --ltax=path). E01: iota 0, CDR off | E02: iota 2, CDR off | E03: iota 0, CDR on | E04: iota 2, CDR on.
+#            Carbon budget 320 Gt:  BUDGET_YEARS=8 ./run_matrix.sh E01   (8 x 40 Gt; results in E_capital_constant_labour_yearly/budget_320gt_nonetneg/)
+#   C01-C12  DROPPED (decision 2026-11-24): capital tax alone cannot fund even 10% spending (C01 locally infeasible, kept in results_run_matrix/C01 and run_log.md)
 # Carbon budget with climate policy = BUDGET_YEARS years of current emissions (supervisor, 2026-11-24): 20 x the 40 Gt of the first period = 800 GtCO2 over the whole horizon.
 # Earlier results used a percent cut of the business-as-usual emissions (50 % first, then 80 %); those runs keep their settings (cut=...) in results_run_matrix/<ID>/settings.txt
 # and are archived when an ID is rerun.
 #
-# Net negative emissions and budget path (switches of the model, added 2026-11-27). Set with environment variables, e.g.  NETNEG=1 BUDGET_PATH=1 ./run_matrix.sh L09
+# Net negative emissions and budget path (switches of the model, added 2026-11-27). Set with environment variables, e.g.  NETNEG=1 BUDGET_PATH=1 ./run_matrix.sh B09
 #   NETNEG=0|1       0 (default): no net negative emissions (E >= 0 in every period). 1: net negative emissions allowed (all results made until 2026-11-27 are of this type)
 #   BUDGET_PATH=0|1  0 (default): the budget limits the total over the horizon (overshoot possible if NETNEG=1). 1: cumulative emissions under the budget at every period
 #   Folders: runs with climate policy on and NETNEG=0 go to <try>_nonetneg (e.g. budget_800gt_nonetneg), BUDGET_PATH=1 adds _cumbudget, so the variants do not overwrite each other.
@@ -40,26 +43,31 @@ ID=${1:?usage: ./run_matrix.sh <ID> [compile]}
 MODE=${2:-run}
 
 # ---- the run table: sets GOV (% of GDP), IOTA, POL (off|on), LEV (both|lab|cap), CDR (0|1) ----
-# extra runs (not in the plan): <ID>_g<x> = the run <ID> with government spending x % of GDP, e.g. L02_g20 (own results folder and log row)
+# extra runs (not in the plan): <ID>_g<x> = the run <ID> with government spending x % of GDP, e.g. B02_g20 (own results folder and log row)
 BASEID=${ID%%_g*}
 GOVX=""
 [[ $ID == *_g* ]] && GOVX=${ID##*_g}
-BUDGET_YEARS=20  # carbon budget = this many years of current emissions (40 GtCO2 per year) when the climate policy is on
+BUDGET_YEARS=${BUDGET_YEARS:-20}  # carbon budget = this many years of current emissions (40 GtCO2 per year) when the climate policy is on; default 20 = 800 Gt, e.g. BUDGET_YEARS=15 ./run_matrix.sh D09 for 600 Gt (folder budget_600gt_...)
 block=${BASEID:0:1}
 num=$((10#${BASEID:1}))
 case "$block" in
-  R)
+  A)
     [[ $num -ge 1 && $num -le 10 ]] || { echo "unknown ID $ID"; exit 1; }
     GOV=$(( ( (num - 1) % 5 + 1 ) * 10 ))
     IOTA=$(( (num - 1) / 5 * 2 ))
     POL=off; LEV=both; CDR=0 ;;
-  K) echo "the capital-lever block K01-K12 was dropped (K01 infeasible), see the run table in this file"; exit 1 ;;
-  L|T)
+  C) echo "the capital-lever block C01-C12 was dropped (C01 infeasible), see the run table in this file"; exit 1 ;;
+  B|D)
     [[ $num -ge 1 && $num -le 12 ]] || { echo "unknown ID $ID"; exit 1; }
     pos=$(( (num - 1) % 4 )); blk=$(( (num - 1) / 4 ))
     case $pos in 0) IOTA=0; GOV=10;; 1) IOTA=0; GOV=25;; 2) IOTA=2; GOV=10;; 3) IOTA=2; GOV=25;; esac
     case $blk in 0) POL=off; CDR=0;; 1) POL=on; CDR=0;; 2) POL=on; CDR=1;; esac
-    if [[ $block == L ]]; then LEV=lab; else LEV=labpath; fi ;;
+    if [[ $block == B ]]; then LEV=lab; else LEV=labpath; fi ;;
+  E)
+    [[ $num -ge 1 && $num -le 4 ]] || { echo "unknown ID $ID"; exit 1; }
+    GOV=10; POL=on; LEV=kconst_lpath
+    IOTA=$(( ( (num - 1) % 2 ) * 2 ))      # E01, E03: iota 0 | E02, E04: iota 2
+    CDR=$(( (num - 1) / 2 )) ;;            # E01, E02: CDR off | E03, E04: CDR on
   *) echo "unknown ID $ID"; exit 1 ;;
 esac
 
@@ -76,11 +84,12 @@ case $LEV in
   both) OPTS="$OPTS --ktax=free --ltax=free" ;;
   lab)  OPTS="$OPTS --ktax=fixed --tau_k=0 --ltax=free" ;;
   labpath) OPTS="$OPTS --ktax=fixed --tau_k=0 --ltax=path" ;;
+  kconst_lpath) OPTS="$OPTS --ktax=free --ltax=path" ;;      # capital tax: one constant rate | labour tax: one rate per year
   cap)  OPTS="$OPTS --ktax=free --ltax=fixed --tau_l=0" ;;
 esac
 
 # folder layout: results_run_matrix/<block folder>/<try>/<ID>; the try is no_policy, budget_<Gt>gt (policy on) or feasibility_search (extra runs <ID>_g<x>)
-case $block in R) BLOCKDIR=R_both_taxes_no_policy;; L) BLOCKDIR=L_labour_tax_constant;; T) BLOCKDIR=T_labour_tax_yearly;; esac
+case $block in A) BLOCKDIR=A_both_taxes_no_policy;; B) BLOCKDIR=B_labour_tax_constant;; C) BLOCKDIR=C_capital_tax;; D) BLOCKDIR=D_labour_tax_yearly;; E) BLOCKDIR=E_capital_constant_labour_yearly;; esac
 if [[ -n $GOVX ]]; then TRYDIR=feasibility_search; elif [[ $POL == off ]]; then TRYDIR=no_policy; else TRYDIR="budget_$((BUDGET_YEARS * 40))gt"; fi
 if [[ $POL == on ]]; then
   [[ $NETNEG == 0 ]] && TRYDIR="${TRYDIR}_nonetneg"
@@ -115,7 +124,7 @@ echo "run $ID: gov=$GOV% iota=$IOTA policy=$POL lever=$LEV cdr=$CDR netneg=$NETN
 ( cd "$OUT" && "$GAMS" "$MODEL" $OPTS --runid="$ID" lo=3 o="$ID.lst" > gams.log 2>&1 ); rc=$?
 echo "gams exit code: $rc"
 if [[ -f "$OUT/summary_$ID.csv" ]]; then
-  Rscript "$HERE/plot_matrix.R" "$HERE/results_run_matrix" "$ID"
+  Rscript "$HERE/plot_matrix.R" "$HERE/results_run_matrix" "$ID" "$OUT"      # the run folder is passed on: the same ID can exist in several budget folders
 else
   echo "no summary file written: the run failed before the end. See $OUT/$ID.lst and $OUT/gams.log"
   exit 1
