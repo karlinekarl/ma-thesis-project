@@ -1,0 +1,11 @@
+id=F01
+gov=10
+iota=0
+policy=on
+lever=kpath_lpath
+cdr=0
+budget_years=8
+budget_gt=320
+netneg=0
+budget_path=0
+options=--savings=euler --horizon=200 --labor_elas=50 --taxrec=equal --recycle=equal --capskew=0 --gfloor=1 --borrow=0 --htm_n=0 --gshare=10 --iota=0 --cdr=0 --netneg=0 --budget_path=0 --budget_years=8 --ktax=path --ltax=path
