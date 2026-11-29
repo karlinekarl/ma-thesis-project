@@ -16,3 +16,7 @@ reference_map.md
 
 *.py
 *.pptx
+
+# Local working folders (slides and notes)
+thesis-model/slides/
+thesis-model/notes/
