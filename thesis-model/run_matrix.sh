@@ -32,12 +32,16 @@
 #   BUDGET_PATH=0|1  0 (default): the budget limits the total over the horizon (overshoot possible if NETNEG=1). 1: cumulative emissions under the budget at every period
 #   KTAX_MAX=<x>     upper limit of the capital tax rate (0 to 1, default 1 = no cap), e.g. KTAX_MAX=0.5 BUDGET_YEARS=8 ./run_matrix.sh F01 (= "F.1": F with the capital tax capped at 50 %, folder ..._ktaxmax50)
 #   KTAX_FIRST=<x>   fix the capital tax of the first year (2026) at x (0 to 1), e.g. KTAX_FIRST=0.2 BUDGET_YEARS=8 ./run_matrix.sh F02 (folder ..._ktaxfirst20). Default: not fixed
+#   CAP_SHARES=a,b,c capital ownership shares of the three deciles (fractions that sum to 1, default: not set = income shares 0.05,0.35,0.60), e.g. CAP_SHARES=0,0.1,0.9 BUDGET_YEARS=8 ./run_matrix.sh E02
+#                    (capital about 2x more concentrated than income, supervisor 2026-12-01; folder ..._cap0-10-90). A share of 0 for decile 1 may make the Euler mode infeasible
+#   EMI_END=<n>      net emissions must be zero after period n (default 0 = off), e.g. EMI_END=100 CAP_SHARES=0,0.1,0.9 BUDGET_YEARS=8 ./run_matrix.sh E02 (folder ..._emiend100).
+#                    Stops the budget from being used at the end of the 200-period horizon (see the model switch --emi_end)
 #   Folders: runs with climate policy on and NETNEG=0 go to <try>_nonetneg (e.g. budget_800gt_nonetneg), BUDGET_PATH=1 adds _cumbudget, so the variants do not overwrite each other.
 #   Runs without climate policy keep their folder (the budget never binds there, the switches change nothing).
 # "No climate policy" = carbon budget of 1e6 GtCO2 (never binds); the carbon tax stays available, so the model may still use it to raise revenue.
 #
 # Settings that are the same in every run: Euler savings, horizon 200 periods, labour supply elasticity 0.5, tax revenue and carbon
-# revenue paid back equally per person, capital ownership = income share, government cash transfers >= 0, no borrowing.
+# revenue paid back equally per person, capital ownership = income share (unless CAP_SHARES is set), government cash transfers >= 0, no borrowing.
 
 set -u
 GAMS=/Library/Frameworks/GAMS.framework/Versions/Current/Resources/gams
@@ -93,6 +97,20 @@ KTAX_MAX=${KTAX_MAX:-1}
 KTAX_FIRST=${KTAX_FIRST:--1}
 [[ $KTAX_FIRST == -1 || $KTAX_FIRST =~ ^(0?\.[0-9]+|0|1|1\.0+)$ ]] || { echo "KTAX_FIRST must be a number between 0 and 1, e.g. 0.2"; exit 1; }
 [[ $KTAX_FIRST != -1 ]] && OPTS="$OPTS --ktax_first=$KTAX_FIRST"
+CAP_SHARES=${CAP_SHARES:-}
+if [[ -n $CAP_SHARES ]]; then
+  IFS=',' read -r CAP1 CAP2 CAP3 EXTRA <<< "$CAP_SHARES"
+  NUM='^(0|1|0?\.[0-9]+|1\.0+)$'
+  [[ -n ${CAP3:-} && -z ${EXTRA:-} && $CAP1 =~ $NUM && $CAP2 =~ $NUM && $CAP3 =~ $NUM ]] || { echo "CAP_SHARES must be three numbers between 0 and 1, e.g. 0,0.1,0.9"; exit 1; }
+  awk "BEGIN{exit !(($CAP1 + $CAP2 + $CAP3 - 1)^2 < 1e-12)}" || { echo "CAP_SHARES must sum to 1 (got $CAP_SHARES)"; exit 1; }
+  OPTS="$OPTS --cap_d1=$CAP1 --cap_d2=$CAP2 --cap_d3=$CAP3"
+  CAP_TAG="_cap$(awk "BEGIN{printf \"%d-%d-%d\", $CAP1*100+0.5, $CAP2*100+0.5, $CAP3*100+0.5}")"
+else
+  CAP_TAG=""
+fi
+EMI_END=${EMI_END:-0}
+[[ $EMI_END =~ ^[0-9]+$ ]] || { echo "EMI_END must be a whole number of periods (0 = off), e.g. 100"; exit 1; }
+if [[ $EMI_END -gt 0 ]]; then OPTS="$OPTS --emi_end=$EMI_END"; EMI_TAG="_emiend$EMI_END"; else EMI_TAG=""; fi
 OPTS="$OPTS --gshare=$GOV --iota=$IOTA --cdr=$CDR --netneg=$NETNEG --budget_path=$BUDGET_PATH"
 if [[ $POL == off ]]; then OPTS="$OPTS --carbon_budget=1e6"; else OPTS="$OPTS --budget_years=$BUDGET_YEARS"; fi
 case $LEV in
@@ -113,6 +131,8 @@ if [[ $POL == on ]]; then
   [[ $KTAX_FIRST != -1 ]] && TRYDIR="${TRYDIR}_ktaxfirst$(awk "BEGIN{printf \"%d\", $KTAX_FIRST*100}")"
   [[ $KTAX_MAX != 1 ]] && TRYDIR="${TRYDIR}_ktaxmax$(awk "BEGIN{printf \"%d\", $KTAX_MAX*100}")"
 fi
+TRYDIR="${TRYDIR}${EMI_TAG}"
+TRYDIR="${TRYDIR}${CAP_TAG}"     # capital ownership different from the income shares (CAP_SHARES): own folder, also for runs without climate policy
 OUT="$HERE/results_run_matrix/$BLOCKDIR/$TRYDIR/$ID"
 # earlier results are never overwritten by accident
 if [[ $MODE != compile && -f "$OUT/summary_$ID.csv" && ${RERUN:-0} != 1 ]]; then
@@ -132,6 +152,8 @@ netneg=$NETNEG
 budget_path=$BUDGET_PATH
 ktax_max=$KTAX_MAX
 ktax_first=$KTAX_FIRST
+cap_shares=${CAP_SHARES:-income}
+emi_end=$EMI_END
 options=$OPTS
 EOF
 

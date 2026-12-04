@@ -37,6 +37,9 @@ $if not set savings $set savings euler
 * --iota=<x>          inequality aversion WITHIN a period (default 1.45). The curvature ACROSS time is eta_time (in the Euler equation)
 * --capskew=<f>       share f (0 to 1) of decile 1's capital ownership is moved to the top decile (capital more concentrated than income).
 *                     f = 1: decile 1 owns nothing (can make the Euler mode infeasible: a household without assets cannot borrow)
+* --cap_d1=<x>, --cap_d2=<x>, --cap_d3=<x>   capital ownership shares of the three deciles (fractions, e.g. 0, 0.1, 0.9). All three must be given and
+*                     must sum to 1. They replace the income shares and --capskew (capskew alone can only move decile 1's share to decile 3).
+*                     Default: not set, ownership = income share (5 % / 35 % / 60 %). A share of 0 for decile 1 may make the Euler mode infeasible (see capskew).
 * --gfloor=0|1        1 (default): the government balance G (cash transfers) cannot be negative
 * --carbon_budget=<x> carbon budget in GtCO2 (default 1000). A very large number (e.g. 1e6) means no climate policy
 * --nocarbon=0|1     1: abatement and CDR switched off (MIU = 0, E_CDR = 0, no carbon price). A large carbon budget alone is NOT enough:
@@ -72,6 +75,9 @@ $if not set savings $set savings euler
 *                   E.g. 50 = half of the BAU emissions. Overrides --carbon_budget. Not set by default.
 * --budget_years=<n>  carbon budget = n years of current emissions: n times the business-as-usual emissions of the first period (40 GtCO2, so n = 20 gives
 *                   800 GtCO2). Overrides --carbon_budget (and --budget_cut). Not set by default.
+* --emi_end=<n>     net emissions must be zero (E <= 0) after period n (default 0 = off). With n = 100 the whole carbon budget has to be used inside the reported
+*                   window (2026-2125) and cannot be pushed to the end of the horizon (end-of-horizon effect seen in E02 with --cap_d1/2/3 = 0/0.1/0.9: 22 Gt emitted
+*                   in period 176, the first period with pinned savings, see euler_end)
 * --runid=<name>    name of the output files (default results)
 $if not set gshare $set gshare 0
 $if not set cdr $set cdr 1
@@ -94,6 +100,7 @@ $if not set htm_kappa $set htm_kappa 40
 $if not set labor_elas $set labor_elas 0
 $if not set ltax $set ltax fixed
 $if not set tau_l $set tau_l 0
+$if not set emi_end $set emi_end 0
 $if not set horizon $set horizon 100
 $if not set runid $set runid results
 
@@ -195,6 +202,10 @@ $elseif %ndec%==3
 cap_share(d) = dec_share(d);
 cap_share('d3') = cap_share('d3') + %capskew% * cap_share('d1');
 cap_share('d1') = (1 - %capskew%) * cap_share('d1');
+* --cap_d1/--cap_d2/--cap_d3: ownership shares given directly (override income share and capskew); the check below aborts if they do not sum to 1
+$if set cap_d1 cap_share('d1') = %cap_d1%;
+$if set cap_d2 cap_share('d2') = %cap_d2%;
+$if set cap_d3 cap_share('d3') = %cap_d3%;
 $else
 $error Add the capital ownership shares of the deciles to the cap_share block for this value of ndec
 $endif
@@ -428,6 +439,7 @@ MIU.fx(t)$(%nocarbon% = 1) = 0;        #fiscal sanity checks without any climate
 E_CDR.fx(t)$(%nocarbon% = 1) = 0;
 E_CDR.fx(t)$(%cdr% = 0) = 0;        #--cdr=0: no carbon removal, abatement and carbon price stay
 E.lo(t)$(%netneg% = 0) = 0;         #--netneg=0: no net negative emissions (E = E_RES - E_CDR >= 0), CDR only offsets residual emissions of the same period
+E.up(t)$(%emi_end% > 0 and ord(t) > %emi_end%) = 0;         #--emi_end=<n>: no positive net emissions after period n (budget cannot be pushed to the end of the horizon)
 * capital tax: fixed to tau_k0, or (--ktax=free) chosen by the government between 0 and ktax_max (default 1; one constant rate, see eq_tau_const), or (--ktax=path) one rate per year
 TAU_K.fx(t)$(not sw_ktax_free) = tau_k0;
 TAU_K.lo(t)$(sw_ktax_free) = 0;

@@ -1,0 +1,14 @@
+id=E03
+gov=10
+iota=0
+policy=on
+lever=kconst_lpath
+cdr=1
+budget_years=8
+budget_gt=320
+netneg=0
+budget_path=0
+ktax_max=1
+ktax_first=-1
+cap_shares=0,0.1,0.9
+options=--savings=euler --horizon=200 --labor_elas=50 --taxrec=equal --recycle=equal --capskew=0 --gfloor=1 --borrow=0 --htm_n=0 --cap_d1=0 --cap_d2=0.1 --cap_d3=0.9 --gshare=10 --iota=0 --cdr=1 --netneg=0 --budget_path=0 --budget_years=8 --ktax=free --ltax=path
