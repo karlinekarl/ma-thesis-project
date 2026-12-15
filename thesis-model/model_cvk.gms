@@ -6,13 +6,17 @@ $eolCom #
 * For more deciles later: raise ndec and add the income shares of the extra deciles in the dec_share block below.
 $if not set ndec $set ndec 3
 
-*** RECYCLING OF CARBON REVENUE
-* Who receives the carbon revenue P_EMI * E_RES? Call GAMS with --recycle=<option>:
-*   existing (default): in the shares of the existing government transfers h0 (the same shares as all other transfers)
-*   equal:              an equal amount to every decile (1 / number of deciles)
-*   income:             in proportion to income (dec_share)
-* All other government revenue (taxes, minus CDR payments and non-cash spending) always follows the existing transfer shares h0.
-$if not set recycle $set recycle existing
+*** PAYOUT OF THE GOVERNMENT BUDGET (two payout parts, each with its own shares)
+* The government collects the capital and labour tax (TAX_REV) and the carbon revenue (P_EMI * E_RES) and pays the CDR providers (P_CDR * E_CDR) and the
+* non-cash spending (g_noncash) out of it. The costs are charged to BOTH revenue sources in proportion to their size (pro rata, no source pays first).
+* What is left, G, is paid out to the deciles as cash transfers in two parts, each with its own shares:
+*   TRANSFER_TAX    = the capital and labour tax revenue after its share of the costs = G * TAX_REV / (TAX_REV + carbon revenue)
+*   TRANSFER_CARBON = the carbon revenue after its share of the costs = G * carbon revenue / (TAX_REV + carbon revenue)
+* Both parts have the same two options (equal = 1 / number of deciles, neutral = in proportion to income, dec_share). Defaults: neutral for the tax part, equal for the carbon part. Call GAMS with:
+*   --transfer=equal|neutral   shares h_transfer of TRANSFER_TAX  (default neutral: everyone gets back in proportion to income)
+*   --recycle=equal|neutral    shares h_carbon of TRANSFER_CARBON (default equal)
+$if not set transfer $set transfer neutral
+$if not set recycle $set recycle equal
 
 *** SAVINGS
 * Who decides how much is saved? Call GAMS with --savings=<option>:
@@ -30,10 +34,6 @@ $if not set savings $set savings euler
 * --ktax_max=<x>     upper limit of the chosen capital tax rate (default 1 = 100 %), used when --ktax=free or path; e.g. --ktax_max=0.5 caps it at 50 %
 * --ktax_first=<x>   fix the capital tax of the first year (2026) at x (0 to 1), used when --ktax=path or free; default -1 = not fixed, the government chooses it.
 *                     The first-year tax falls on the capital stock that already exists and no household decision depends on it.
-* --taxrec=<option>   who receives the tax revenue (capital and labour tax):
-*     existing (default): in the shares of the existing government transfers h0
-*     equal:              an equal amount to every decile
-*     neutral:            every decile gets back exactly the tax it paid itself (pure distortion, no redistribution)
 * --iota=<x>          inequality aversion WITHIN a period (default 1.45). The curvature ACROSS time is eta_time (in the Euler equation)
 * --capskew=<f>       share f (0 to 1) of decile 1's capital ownership is moved to the top decile (capital more concentrated than income).
 *                     f = 1: decile 1 owns nothing (can make the Euler mode infeasible: a household without assets cannot borrow)
@@ -63,7 +63,7 @@ $if not set savings $set savings euler
 *                     the carbon revenue over time (with free the rate cannot change over time)
 * --tau_l=<x>         fixed labour tax rate (0 to 0.95), used when --ltax=fixed (default 0)
 * --gshare=<x>      non-cash government spending in percent of a fixed GDP path (default 0 = none). The path is the initial GDP (100 trillion $) times the
-*                   population index L(t), so it does not react to the policy. Paid out of tax and carbon revenue (G >= 0 must hold if --gfloor=1)
+*                   population index L(t), so it does not react to the policy. Taken from the capital, labour and carbon revenue together with the CDR payments (G >= 0 must hold if --gfloor=1)
 * --cdr=0|1         0: carbon dioxide removal switched off (E_CDR = 0), abatement and the carbon price stay. Default 1 (CDR allowed)
 * --netneg=0|1     0 (default): no net negative emissions, E(t) >= 0 in every period, so carbon dioxide removal can only offset the residual emissions of
 *                   the same period (once the budget is used up, net emissions stay at zero). 1: E(t) may be negative (CDR can exceed residual emissions).
@@ -87,7 +87,6 @@ $if not set tau_k $set tau_k 0
 $if not set ktax_max $set ktax_max 1
 $if not set ktax_first $set ktax_first -1
 $if not set ktax $set ktax fixed
-$if not set taxrec $set taxrec existing
 $if not set iota $set iota 1.45
 $if not set capskew $set capskew 0
 $if not set gfloor $set gfloor 1
@@ -107,7 +106,7 @@ $if not set runid $set runid results
 *** SETS
 Sets    t 'time' /1*%horizon%/,
         d 'deciles' /d1*d%ndec%/,
-        f 'economic flow' /emi, cdr, gov/; #emission reduction/carbon tax, carbon removal, governmental redistribution
+        f 'economic flow' /emi, cdr/; #emission reduction/carbon tax, carbon removal
 
 ** last period (used for the terminal condition on capital)
 Set tlast(t) 'last period';
@@ -150,7 +149,6 @@ Scalars alpha 'capital share in Cobb-Douglas production' /0.3/,
         ktax_first 'capital tax fixed in the first year (--ktax_first; -1 = not fixed)' /%ktax_first%/,
         sw_ktax_free 'switch set below from --ktax: 1 = the government chooses the capital tax (free or path), 0 = fixed to tau_k0',
         sw_ktax_path 'switch set below from --ktax: 1 = the chosen capital tax may differ between years (path), 0 = one constant rate',
-        sw_taxneutral 'switch set below from --taxrec: 1 = every decile gets back the tax it paid',
         sw_budget_path 'switch set below from --budget_path: 1 = carbon budget on the cumulative emissions at every period, 0 = one constraint on the total over the horizon',
         sw_logwelf 'switch: 1 if iota = 1 (log aggregation across deciles)',
         c_scale 'unit of consumption used inside the welfare aggregation (numerical scaling only)' /1e4/,
@@ -171,9 +169,8 @@ Parameters
         w(t,d,f) 'share of economic flow f accruing to decile d',
         tau_l0(d) 'labour tax rate of decile d (input, fixed for now; 0 = no labour tax)',      
         g_noncash(t) 'non-cash government spending (public services) in bln$, predetermined path (0 for now)',
-        h0(d) 'shares of decile d in the existing government transfers (input data)',
-        h_carbon(d) 'shares of decile d in the carbon revenue, set by the switch recycle',
-        h_tax(d) 'shares of decile d in the tax revenue, set by the switch taxrec (not used if taxrec = neutral)',
+        h_transfer(d) 'shares of decile d in TRANSFER_TAX, the transfers financed by the capital and labour tax (set by the switch transfer, must sum to 1)',
+        h_carbon(d) 'shares of decile d in TRANSFER_CARBON, the carbon payout (set by the switch recycle, must sum to 1)',
         ets(t) 'cap on total emissions in GtCO2';
 
 ** define parameters
@@ -245,12 +242,10 @@ abort$(smin(d, lab_share(d)) < 0) "cap_share is too large for some decile: its l
 ** DISTRIBUTION OF ECONOMIC FLOWS:
 eta("emi") = 0.8;       #regressive distribution of abatement costs (poor bear larger share than income share)
 eta('cdr') = 2;         #distribution of carbon removal (CDR profits go disproportionately to rich)
-eta("gov") = 1;         #proportional distribution of governmental redistribution (only used to set the default h0 below)
 
 ** SHARE OF ECONMIC FLOW ACCRUING TO DECILE:
 w(t,d,'emi') = y0(t,d)**eta('emi') / sum(dd,(y0(t,dd)**eta('emi')));
 w(t,d,'cdr') = y0(t,d)**eta('cdr') / sum(dd,(y0(t,dd)**eta('cdr')));
-w(t,d,'gov') = y0(t,d)**eta('gov') / sum(dd,(y0(t,dd)**eta('gov')));
 
 $if set neutral_cdr w(t,d,'cdr') = y0(t,d) / sum(dd,y0(t,dd)); w(t,d,'emi') = y0(t,d) / sum(dd, y0(t,dd)); #sets distribution of CDR revenues and abatement costs to be proportional to income (neutral distribution)
 
@@ -259,34 +254,24 @@ $if set neutral_cdr w(t,d,'cdr') = y0(t,d) / sum(dd,y0(t,dd)); w(t,d,'emi') = y0
 tau_l0(d) = 0;
 g_noncash(t) = %gshare% / 100 * sum(d, y0('1',d)) * L(t);       #--gshare percent of the fixed GDP path (initial GDP * L(t)); with 0, all revenue is paid out as cash transfers
 
-* SHARES OF EXISTING GOVERNMENT TRANSFERS. Neutral default: the same income-proportional shares that were used before (w(t,d,'gov')).
-* In the reference model these are measured shares (more to the poorer deciles): replace with such data later. Must sum to 1.
-h0(d) = w('1',d,'gov');
-abort$(abs(sum(d, h0(d)) - 1) > 1e-9) "h0 must sum to 1";
-
-* SHARES OF CARBON REVENUE, chosen with the switch recycle (see top of the file)
-$ifthen "%recycle%"=="existing"
-h_carbon(d) = h0(d);
-$elseif "%recycle%"=="equal"
+* SHARES OF THE TWO CASH TRANSFERS (see the top of the file). In the reference model these are measured shares (more to the poorer deciles): replace with such data later.
+* neutral = in proportion to income, equal = the same amount for every decile. Both must sum to 1.
+$ifthen "%transfer%"=="equal"
+h_transfer(d) = 1 / card(d);
+$elseif "%transfer%"=="neutral"
+h_transfer(d) = dec_share(d);
+$else
+$error Unknown value for --transfer. Use equal or neutral.
+$endif
+$ifthen "%recycle%"=="equal"
 h_carbon(d) = 1 / card(d);
-$elseif "%recycle%"=="income"
+$elseif "%recycle%"=="neutral"
 h_carbon(d) = dec_share(d);
 $else
-$error Unknown value for --recycle. Use existing, equal or income.
+$error Unknown value for --recycle. Use equal or neutral.
 $endif
-
-* SHARES OF TAX REVENUE, chosen with the switch taxrec (see top of the file)
-sw_taxneutral = 0;
-$ifthen "%taxrec%"=="existing"
-h_tax(d) = h0(d);
-$elseif "%taxrec%"=="equal"
-h_tax(d) = 1 / card(d);
-$elseif "%taxrec%"=="neutral"
-h_tax(d) = h0(d);       #not used: every decile gets back what it paid (TAX_PAID)
-sw_taxneutral = 1;
-$else
-$error Unknown value for --taxrec. Use existing, equal or neutral.
-$endif
+abort$(abs(sum(d, h_transfer(d)) - 1) > 1e-9) "h_transfer must sum to 1";
+abort$(abs(sum(d, h_carbon(d)) - 1) > 1e-9) "h_carbon must sum to 1";
 
 * capital tax: fixed to tau_k0 or chosen by the government (see top of the file)
 sw_ktax_path = 0;
@@ -343,7 +328,8 @@ Scalars labor_phi    'elasticity of hours with respect to the net wage (Frisch, 
         sw_labor     'switch: 1 = households choose their hours (labor_phi > 0), 0 = hours fixed at 1',
         sw_ltax_free 'switch set below from --ltax: 1 = the government chooses the labour tax (free or path), 0 = fixed to tau_l_fixed',
         sw_ltax_path 'switch set below from --ltax: 1 = the chosen labour tax may differ between years (path), 0 = one constant rate',
-        tau_l_fixed  'labour tax rate used when --ltax=fixed (same for all deciles)' /%tau_l%/;
+        tau_l_fixed  'labour tax rate used when --ltax=fixed (same for all deciles)' /%tau_l%/,
+        eps_transfer 'in bln$, added to the total revenue in eq_transfer_tax so that the division is defined when the revenue is zero (G is zero then as well)' /1/;
 labor_phi = %labor_elas% / 100;
 sw_labor  = 1$(labor_phi > 0);
 abort$(labor_phi > 0 and labor_phi < 0.1) "--labor_elas must be 0 (off) or at least 10 (phi >= 0.1): the leisure term has the exponent 1 + 1/phi";
@@ -383,7 +369,8 @@ Variables
         C(t,d) 'consumption of decile d in bln$ (income minus its savings)',      #the Euler equation and welfare use X (= C if labour supply is fixed)
         X(t,d) 'consumption of decile d plus the free time it gains, in bln$ (GHH composite; welfare and Euler equation)',
         G(t) 'governmental fiscal balance in bln$',     #cash transfers = tax revenue + carbon revenue - CDR payments - non-cash spending
-        TAX_PAID(t,d) 'capital and labour tax paid by decile d in bln$',
+        TRANSFER_TAX(t) 'part of the cash transfers that comes from the capital and labour tax revenue, after its share of the CDR payments and the non-cash spending, in bln$',
+        TRANSFER_CARBON(t) 'part of the cash transfers that comes from the carbon revenue (carbon payout), after its share of the CDR payments and the non-cash spending, in bln$',
         CAGG(t) 'consumption aggregated over the deciles (inequality aversion iota) in bln$',
         TAU_K(t) 'capital tax rate',        #fixed to tau_k0 for now
         TAU_L(t,d) 'labour tax rate of decile d',       #fixed to tau_l_fixed, or one rate chosen by the government (--ltax=free)
@@ -476,7 +463,6 @@ Equations
         eq_decile_income 'decile income',
         eq_consumption 'decile consumption',
         eq_tax_revenue 'revenue from capital and labour taxes',
-        eq_tax_paid 'tax paid by decile d',
         eq_tau_const 'free capital tax: same rate in every period',
         eq_tau_l_const 'free labour tax: same rate in every period and for every decile',
         eq_tau_l_dec 'labour tax path: same rate for every decile within a period',
@@ -486,6 +472,8 @@ Equations
         eq_cagg 'aggregation of the decile consumption within a period (power mean with exponent 1 - iota)',
         eq_cagg_log 'same for iota = 1 (geometric mean)',
         eq_gov_balance 'governmental balance',
+        eq_transfer_tax 'part of the cash transfers from the capital and labour tax revenue (pro rata)',
+        eq_transfer_carbon 'carbon payout = rest of the cash transfers',
         eq_total_income 'total income',
         eq_res_emissions 'residual emissions',
         eq_total_emissions 'total emissions',
@@ -565,17 +553,19 @@ eq_wage(t)..            WAGE(t) =E= (1 - alpha) * Y_PROD(t) * PASSTHROUGH(t) / (
 eq_return_capital(t)..  RK(t)   =E= alpha * Y_PROD(t) * PASSTHROUGH(t) / K(t);              #marginal product of capital, times pass-through
 
 
-** HH INCOME: decile income = wage income + capital income (+ the same CDR and government terms as before).
-* The factor incomes are paid after the carbon cost, so decile d already carries dec_share(d) of it. The last correction term
-* gives decile d exactly w(t,d,'emi') of the carbon cost (regressive), as before (it sums to zero over deciles: both shares sum to 1).
-* Capital income from the capital stock K_DEC owned by decile d itself
+** HH INCOME: decile income = wage income + capital income + CDR profits + the two cash transfers.
+* The factor incomes are paid after the carbon cost, so decile d already carries dec_share(d) of it. The correction term
+* gives decile d exactly w(t,d,'emi') of the carbon cost (regressive) (it sums to zero over deciles: both shares sum to 1).
+* Capital income from the capital stock K_DEC owned by decile d itself.
+* The government budget is paid out in two parts: TRANSFER_TAX with the shares h_transfer and TRANSFER_CARBON with the shares h_carbon.
+* The CDR payments and the non-cash spending are already taken out of the revenue in G, so they do not appear here. The taxes appear only inside the two transfers
+* (the factor incomes above are already after tax), so nothing is paid out twice.
 eq_decile_income(t,d).. Y(t,d) =E= (1 - TAU_L(t,d)) * WAGE(t) * L(t) * lab_share(d) * HOURS(t,d)             #wage income after labour tax (hours worked times the wage per hour)
                                    + ((1 - TAU_K(t)) * RK(t) + TAU_K(t) * delta) * K_DEC(t,d)       #capital income after capital tax (net of depreciation allowance)
                                    - (P_EMI(t) * E_RES(t) + COST_EMI(t)) * (w(t,d,'emi') - dec_share(d))        #correction: carbon cost incidence differs from income share
                                    + (P_CDR(t) * E_CDR(t) - COST_CDR(t)) * w(t,d,'cdr')         #CDR profits are distributed to households
-                                   + (1 - sw_taxneutral) * TAX_REV(t) * h_tax(d) + sw_taxneutral * TAX_PAID(t,d)        #tax revenue: shares set by the switch taxrec (neutral: back to whoever paid it)
-                                   + (- P_CDR(t) * E_CDR(t) - g_noncash(t)) * h0(d)             #CDR payments and non-cash spending are carried by the existing shares
-                                   + P_EMI(t) * E_RES(t) * h_carbon(d);                         #carbon revenue: shares set by the switch recycle
+                                   + TRANSFER_TAX(t) * h_transfer(d)                            #cash transfers from the capital and labour tax revenue
+                                   + TRANSFER_CARBON(t) * h_carbon(d);                          #carbon payout
 
 ** HH CONSUMPTION: income minus the decile's own savings, so that sum over deciles of C = GDP - S
 eq_consumption(t,d)..   C(t,d) =E= Y(t,d) - S_DEC(t,d);
@@ -583,7 +573,6 @@ eq_consumption(t,d)..   C(t,d) =E= Y(t,d) - S_DEC(t,d);
 
 *** GOVERNMENT budget: tax revenue, plus carbon revenue, minus CDR payments, minus non-cash spending = cash transfers to households
 eq_tax_revenue(t)..     TAX_REV(t) =E= TAU_K(t) * (RK(t) - delta) * K(t) + sum(d, TAU_L(t,d) * WAGE(t) * L(t) * lab_share(d) * HOURS(t,d));
-eq_tax_paid(t,d)..      TAX_PAID(t,d) =E= TAU_K(t) * (RK(t) - delta) * K_DEC(t,d) + TAU_L(t,d) * WAGE(t) * L(t) * lab_share(d) * HOURS(t,d);
 * free capital tax: the government chooses one rate that holds in all periods (as in the reference model, ktax_path = const)
 eq_tau_const(t)$(sw_ktax_free and not sw_ktax_path and ord(t) > 1)..  TAU_K(t) =E= TAU_K('1');      # --ktax=path: no such equation, one rate per year
 * free labour tax: one flat rate for all deciles and periods (a rate that differs by decile, e.g. the measured progressive schedule, can later be
@@ -592,6 +581,12 @@ eq_tau_l_const(t,d)$(sw_ltax_free and not sw_ltax_path and (ord(t) > 1 or ord(d)
 * labour tax path (--ltax=path): the rate may differ between years but not between deciles
 eq_tau_l_dec(t,d)$(sw_ltax_path and ord(d) > 1)..  TAU_L(t,d) =E= TAU_L(t,'d1');
 eq_gov_balance(t)..     G(t) =E= TAX_REV(t) + P_EMI(t) * E_RES(t) - P_CDR(t) * E_CDR(t) - g_noncash(t);     #government collects taxes and carbon payments, pays CDR providers and non-cash spending, the rest is transferred
+* payout of G in two parts, pro rata: the CDR payments and the non-cash spending are charged to the tax revenue and the carbon revenue in proportion to their size,
+* so each part is its revenue times G / total revenue (G = total revenue - costs). TRANSFER_TAX goes out with h_transfer, TRANSFER_CARBON with h_carbon.
+* The effective share of a decile is therefore a blend of h_transfer and h_carbon, weighted by the two revenues (the weights change with the policy).
+* eps_transfer only keeps the division defined at zero revenue. TRANSFER_CARBON is G minus the tax part, so the two parts always add up to G.
+eq_transfer_tax(t)..    TRANSFER_TAX(t) =E= G(t) * TAX_REV(t) / (TAX_REV(t) + P_EMI(t) * E_RES(t) + eps_transfer);
+eq_transfer_carbon(t).. TRANSFER_CARBON(t) =E= G(t) - TRANSFER_TAX(t);
 eq_total_income(t)..    GDP(t) =E= sum(d, Y(t,d));      #Y = sum of the decile incomes
 
 
@@ -657,6 +652,10 @@ rep(t,'G')         = G.l(t);
 rep(t,'gdp_check') = GDP.l(t) - (Y_PROD.l(t) - (P_EMI.l(t) * E_RES.l(t) + COST_EMI.l(t)) - TAX_REV.l(t) + (P_CDR.l(t) * E_CDR.l(t) - COST_CDR.l(t)) + G.l(t));       #sum of decile incomes = output - carbon cost - taxes + CDR profit + transfer
 * resource identity: what households receive in total is output minus abatement and removal costs minus non-cash spending (carbon payments and taxes are only moved around)
 rep(t,'resource_check') = GDP.l(t) - (Y_PROD.l(t) - COST_EMI.l(t) - COST_CDR.l(t) - g_noncash(t));
+rep(t,'payout_check')   = sum(d, TRANSFER_TAX.l(t) * h_transfer(d) + TRANSFER_CARBON.l(t) * h_carbon(d)) - G.l(t);      #the two payouts add up to G: nothing paid out twice or lost
+rep(t,'TRANSFER_TAX')    = TRANSFER_TAX.l(t);
+rep(t,'TRANSFER_CARBON') = TRANSFER_CARBON.l(t);
+rep(t,'tax_weight')      = TAX_REV.l(t) / (TAX_REV.l(t) + P_EMI.l(t) * E_RES.l(t) + eps_transfer);      #share of the tax revenue in the total revenue (weight of h_transfer in the payout)
 * checks (new, step 3): total capital and total savings are the sums over the deciles, both differences should be zero
 rep(t,'k_check')   = K.l(t) - sum(d, K_DEC.l(t,d));
 rep(t,'s_check')   = S.l(t) - sum(d, S_DEC.l(t,d));
@@ -693,7 +692,7 @@ sm_sol = cdr_inequality.solvestat;
 Set smk 'names of the summary numbers' / modelstat, solvestat, welfare, iota, eta_time, tau_k, tau_k_max, tau_k_min,
         K_1, K_26, K_75, K_100, GDP_1, GDP_26, GDP_75, GDP_100, growth_gdp, growth_pc, KY_26, KY_75, savrate_26, savrate_75, sav_avg,
         RK_26, G_sum, G_min, TAXREV_26, C_d1_26, C_d2_26, C_d3_26, C_d1_75, C_d2_75, C_d3_75, Sdec_min, Sd1_min, Sd2_min, htm_n, s_htm_d1, tau_l, labor_phi, H_d1_75, H_d3_75, Hbar_75,
-        E_total, MIU_max, PEMI_max, chk_profit, chk_gdp, chk_resource, chk_euler,
+        E_total, MIU_max, PEMI_max, chk_profit, chk_gdp, chk_resource, chk_payout, chk_euler,
         gshare, budget, bau_emi, cdr_on, netneg, budget_path, carbrev_sum, cdrpay_sum, taxrev_sum, Ecdr_sum, tau_l_min, tau_l_max /;
 Parameters sm(smk) 'summary numbers of the run (decile columns assume ndec = 3)';
 sm('modelstat')   = sm_mod;
@@ -745,6 +744,7 @@ sm('PEMI_max')    = smax(trep, P_EMI.l(trep));
 sm('chk_profit')  = smax(t, abs(rep(t,'profit')));
 sm('chk_gdp')     = smax(t, abs(rep(t,'gdp_check')));
 sm('chk_resource')= smax(t, abs(rep(t,'resource_check')));
+sm('chk_payout')  = smax(t, abs(rep(t,'payout_check')));
 sm('chk_euler')   = smax((t,d), abs(rep_dec(t,d,'euler_resid')));
 sm('gshare')      = %gshare%;      #non-cash spending in percent of the fixed GDP path
 sm('budget')      = carbon_budget;
@@ -773,7 +773,7 @@ putclose;
 
 
 *** TIME SERIES of the run (one row per period, csv), used for the figures (plot_matrix.R). Money in bln$, emissions in GtCO2.
-Set tsk 'columns of the time series file' / GDP, Y_PROD, K, MIU, P_EMI, E_RES, E_CDR, P_CDR, carbon_rev, cdr_pay, tax_rev, tau_k, tau_l, g_noncash, G, hours, gdp_ref /;
+Set tsk 'columns of the time series file' / GDP, Y_PROD, K, MIU, P_EMI, E_RES, E_CDR, P_CDR, carbon_rev, cdr_pay, tax_rev, tau_k, tau_l, g_noncash, G, transfer_tax, transfer_carbon, tax_weight, hours, gdp_ref /;
 Parameter ts(t,tsk) 'time series of the run';
 ts(t,'GDP')        = GDP.l(t);
 ts(t,'Y_PROD')     = Y_PROD.l(t);
@@ -786,6 +786,9 @@ ts(t,'P_CDR')      = P_CDR.l(t);
 ts(t,'carbon_rev') = P_EMI.l(t) * E_RES.l(t);
 ts(t,'cdr_pay')    = P_CDR.l(t) * E_CDR.l(t);
 ts(t,'tax_rev')    = TAX_REV.l(t);
+ts(t,'transfer_tax')    = TRANSFER_TAX.l(t);
+ts(t,'transfer_carbon') = TRANSFER_CARBON.l(t);
+ts(t,'tax_weight')      = rep(t,'tax_weight');
 ts(t,'tau_k')      = TAU_K.l(t);
 ts(t,'tau_l')      = sum(d$(ord(d) = 1), TAU_L.l(t,d));      #the same for all deciles
 ts(t,'g_noncash')  = g_noncash(t);

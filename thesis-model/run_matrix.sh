@@ -40,8 +40,8 @@
 #   Runs without climate policy keep their folder (the budget never binds there, the switches change nothing).
 # "No climate policy" = carbon budget of 1e6 GtCO2 (never binds); the carbon tax stays available, so the model may still use it to raise revenue.
 #
-# Settings that are the same in every run: Euler savings, horizon 200 periods, labour supply elasticity 0.5, tax revenue and carbon
-# revenue paid back equally per person, capital ownership = income share (unless CAP_SHARES is set), government cash transfers >= 0, no borrowing.
+# Settings that are the same in every run: Euler savings, horizon 200 periods, labour supply elasticity 0.5, the cash transfer from the tax revenue in proportion to income and the one from the carbon
+# revenue equally per person (model defaults --transfer=neutral --recycle=equal), capital ownership = income share (unless CAP_SHARES is set), government cash transfers >= 0, no borrowing.
 
 set -u
 GAMS=/Library/Frameworks/GAMS.framework/Versions/Current/Resources/gams
@@ -87,7 +87,7 @@ esac
 [[ -n $GOVX ]] && GOV=$GOVX
 
 # ---- translate into GAMS options ----
-OPTS="--savings=euler --horizon=200 --labor_elas=50 --taxrec=equal --recycle=equal --capskew=0 --gfloor=1 --borrow=0 --htm_n=0"
+OPTS="--savings=euler --horizon=200 --labor_elas=50 --capskew=0 --gfloor=1 --borrow=0 --htm_n=0"
 NETNEG=${NETNEG:-0}; BUDGET_PATH=${BUDGET_PATH:-0}
 [[ $NETNEG == 0 || $NETNEG == 1 ]] || { echo "NETNEG must be 0 or 1"; exit 1; }
 [[ $BUDGET_PATH == 0 || $BUDGET_PATH == 1 ]] || { echo "BUDGET_PATH must be 0 or 1"; exit 1; }
