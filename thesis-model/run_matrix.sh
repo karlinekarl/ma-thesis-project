@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run driver for the supervisor's run matrix (meeting 2026-11-19). ONE run per call.
 # Usage: ./run_matrix.sh <ID> [compile]      (extra runs: <ID>_g<x>, e.g. B02_g20 = B02 with spending x % of GDP)
-#   <ID>     A01-A10, B01-B12, D01-D12, E01-E04, F01-F04 (see the table below). Blocks are lettered in the order they were run (renamed 2026-11-28): A = old R, B = old L, C = old K, D = old T, E = old B, F = new
+#   <ID>     A01-A10, B01-B12, D01-D12, E01-E04, F01-F04, G01-G12 (see the table below). Blocks are lettered in the order they were run (renamed 2026-11-28): A = old R, B = old L, C = old K, D = old T, E = old B, F = new
 #   compile  only check that the model compiles with these settings (no solve, no figures)
 # Output: results_run_matrix/<block folder>/<try>/<ID>/ (gams log, .lst, summary and time-series csv, settings.txt), figure run_<ID>_<description>.png (in results_run_matrix/figures/<block folder>/ for policy runs, i.e. try budget_800gt, otherwise in the run folder) and
 #         one row in results_run_matrix/run_log.md (figure and log row are made by plot_matrix.R).
@@ -22,6 +22,11 @@
 #            Carbon budget 320 Gt:  BUDGET_YEARS=8 ./run_matrix.sh E01   (8 x 40 Gt; results in E_capital_constant_labour_yearly/budget_320gt_nonetneg/)
 #   F01-F04  as E01-E04 (same 2x2 grid, 10 % spending, 320 Gt), but the capital tax is ALSO chosen separately for every year (--ktax=path --ltax=path), like the labour tax.
 #            F01: iota 0, CDR off | F02: iota 2, CDR off | F03: iota 0, CDR on | F04: iota 2, CDR on.  BUDGET_YEARS=8 ./run_matrix.sh F01   (results in F_both_taxes_yearly/budget_320gt_nonetneg/)
+#   G01-G12  NEW INCOME EQUATION (2026-12-16): both taxes chosen separately for every year (--ktax=path --ltax=path, like F), 320 Gt, climate policy on, no net negative emissions.
+#            The government budget is paid out in two parts (model defaults --transfer=neutral: tax transfers in proportion to income, --recycle=equal: carbon transfers equal per person).
+#            Grid: spending 10 / 20 % of GDP x CDR off / on x inequality aversion iota 0 / 0.8 / 2.
+#            G01-G03: 10 %, CDR off, iota 0 / 0.8 / 2 | G04-G06: 10 %, CDR on | G07-G09: 20 %, CDR off | G10-G12: 20 %, CDR on.
+#            BUDGET_YEARS=8 ./run_matrix.sh G01   (results in G_new_income_both_taxes_yearly/budget_320gt_nonetneg_gov10/, 20 % runs in ..._gov20/). Blocks A-F were made with the earlier income equation.
 #   C01-C12  DROPPED (decision 2026-11-24): capital tax alone cannot fund even 10% spending (C01 locally infeasible, kept in results_run_matrix/C01 and run_log.md)
 # Carbon budget with climate policy = BUDGET_YEARS years of current emissions (supervisor, 2026-11-24): 20 x the 40 Gt of the first period = 800 GtCO2 over the whole horizon.
 # Earlier results used a percent cut of the business-as-usual emissions (50 % first, then 80 %); those runs keep their settings (cut=...) in results_run_matrix/<ID>/settings.txt
@@ -40,7 +45,7 @@
 #   Runs without climate policy keep their folder (the budget never binds there, the switches change nothing).
 # "No climate policy" = carbon budget of 1e6 GtCO2 (never binds); the carbon tax stays available, so the model may still use it to raise revenue.
 #
-# Settings that are the same in every run: Euler savings, horizon 200 periods, labour supply elasticity 0.5, the cash transfer from the tax revenue in proportion to income and the one from the carbon
+# Settings that are the same in every run (blocks A-F: with the income equation before 2026-12-15, tax and carbon transfers both equal, --taxrec/--recycle; G: two payout parts, tax neutral, carbon equal): Euler savings, horizon 200 periods, labour supply elasticity 0.5, the cash transfer from the tax revenue in proportion to income and the one from the carbon
 # revenue equally per person (model defaults --transfer=neutral --recycle=equal), capital ownership = income share (unless CAP_SHARES is set), government cash transfers >= 0, no borrowing.
 
 set -u
@@ -81,6 +86,13 @@ case "$block" in
     GOV=10; POL=on; LEV=kpath_lpath
     IOTA=$(( ( (num - 1) % 2 ) * 2 ))      # F01, F03: iota 0 | F02, F04: iota 2
     CDR=$(( (num - 1) / 2 )) ;;            # F01, F02: CDR off | F03, F04: CDR on
+  G)
+    [[ $num -ge 1 && $num -le 12 ]] || { echo "unknown ID $ID"; exit 1; }
+    IOTAS=(0 0.8 2)
+    IOTA=${IOTAS[$(( (num - 1) % 3 ))]}              # G01, G04, G07, G10: iota 0 | G02, G05, G08, G11: iota 0.8 | G03, G06, G09, G12: iota 2
+    CDR=$(( ( (num - 1) / 3 ) % 2 ))                  # CDR off for G01-G03 and G07-G09, on for G04-G06 and G10-G12
+    GOV=$(( 10 + (num - 1) / 6 * 10 ))                # G01-G06: 10 % | G07-G12: 20 %
+    POL=on; LEV=kpath_lpath ;;
   *) echo "unknown ID $ID"; exit 1 ;;
 esac
 
@@ -123,7 +135,7 @@ case $LEV in
 esac
 
 # folder layout: results_run_matrix/<block folder>/<try>/<ID>; the try is no_policy, budget_<Gt>gt (policy on) or feasibility_search (extra runs <ID>_g<x>)
-case $block in A) BLOCKDIR=A_both_taxes_no_policy;; B) BLOCKDIR=B_labour_tax_constant;; C) BLOCKDIR=C_capital_tax;; D) BLOCKDIR=D_labour_tax_yearly;; E) BLOCKDIR=E_capital_constant_labour_yearly;; F) BLOCKDIR=F_both_taxes_yearly;; esac
+case $block in A) BLOCKDIR=A_both_taxes_no_policy;; B) BLOCKDIR=B_labour_tax_constant;; C) BLOCKDIR=C_capital_tax;; D) BLOCKDIR=D_labour_tax_yearly;; E) BLOCKDIR=E_capital_constant_labour_yearly;; F) BLOCKDIR=F_both_taxes_yearly;; G) BLOCKDIR=G_new_income_both_taxes_yearly;; esac
 if [[ -n $GOVX ]]; then TRYDIR=feasibility_search; elif [[ $POL == off ]]; then TRYDIR=no_policy; else TRYDIR="budget_$((BUDGET_YEARS * 40))gt"; fi
 if [[ $POL == on ]]; then
   [[ $NETNEG == 0 ]] && TRYDIR="${TRYDIR}_nonetneg"
@@ -131,6 +143,7 @@ if [[ $POL == on ]]; then
   [[ $KTAX_FIRST != -1 ]] && TRYDIR="${TRYDIR}_ktaxfirst$(awk "BEGIN{printf \"%d\", $KTAX_FIRST*100}")"
   [[ $KTAX_MAX != 1 ]] && TRYDIR="${TRYDIR}_ktaxmax$(awk "BEGIN{printf \"%d\", $KTAX_MAX*100}")"
 fi
+[[ $block == G && -z $GOVX ]] && TRYDIR="${TRYDIR}_gov${GOV}"     # block G: one try folder per spending level (the matrix figure needs one spending level per folder)
 TRYDIR="${TRYDIR}${EMI_TAG}"
 TRYDIR="${TRYDIR}${CAP_TAG}"     # capital ownership different from the income shares (CAP_SHARES): own folder, also for runs without climate policy
 OUT="$HERE/results_run_matrix/$BLOCKDIR/$TRYDIR/$ID"

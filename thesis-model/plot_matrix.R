@@ -11,7 +11,7 @@ what <- args[2]
 # Figures: the figure of a run of the current budget (try folder budget_800gt) and the L and T panels are written into results_run_matrix/figures/<block folder>/;
 # the figures of all other runs go into their run folder, the A panels into results_run_matrix/A_both_taxes_no_policy/panels/.
 figure_dir <- function(block) { d <- file.path(res, "figures", block_dir(block)); dir.create(d, showWarnings = FALSE, recursive = TRUE); d }
-block_dir <- function(b) c(A = "A_both_taxes_no_policy", B = "B_labour_tax_constant", C = "C_capital_tax", D = "D_labour_tax_yearly", E = "E_capital_constant_labour_yearly", F = "F_both_taxes_yearly")[[b]]
+block_dir <- function(b) c(A = "A_both_taxes_no_policy", B = "B_labour_tax_constant", C = "C_capital_tax", D = "D_labour_tax_yearly", E = "E_capital_constant_labour_yearly", F = "F_both_taxes_yearly", G = "G_new_income_both_taxes_yearly")[[b]]
 RUN_OVERRIDE <- NULL     # single-run mode with a third argument: the run folder is given by run_matrix.sh (the same ID can exist in several budget folders)
 find_dir <- function(ids) {
   d <- list.dirs(res, recursive = TRUE, full.names = TRUE)
