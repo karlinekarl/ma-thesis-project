@@ -64,8 +64,8 @@ State: 2026-11-25. All numbers come from the saved results in `thesis-model/resu
 
 ## Figures
 
-- One figure per run (100-year window, with the settings in the caption): `results_run_matrix/figures/D_labour_tax_yearly/run_D05_*.png` to `run_D12_*.png` for the 800 Gt runs, and inside the run folder for D01–D04. The data is in `results_run_matrix/old_results/D_labour_tax_yearly/<try>/<ID>/`.
-- Panels in `results_run_matrix/figures/D_labour_tax_yearly/` (the four grid points, three scenarios each): `panel_D_tax_rate.png`, `panel_D_carbon_price.png`, `panel_D_carbon_revenue.png`, `panel_D_transfers.png`, `panel_D_cdr.png`, `panel_D_tax_bars.png` (average tax over the first 100 years).
+- One figure per run (100-year window, with the settings in the caption): `results_run_matrix/old_figures/D_labour_tax_yearly/run_D05_*.png` to `run_D12_*.png` for the 800 Gt runs, and inside the run folder for D01–D04. The data is in `results_run_matrix/old_results/D_labour_tax_yearly/<try>/<ID>/`.
+- Panels in `results_run_matrix/old_figures/D_labour_tax_yearly/` (the four grid points, three scenarios each): `panel_D_tax_rate.png`, `panel_D_carbon_price.png`, `panel_D_carbon_revenue.png`, `panel_D_transfers.png`, `panel_D_cdr.png`, `panel_D_tax_bars.png` (average tax over the first 100 years).
 - Direct comparison of the labour tax and the carbon price over the full 200 years: `panel_D_labour_tax_vs_carbon_price.png` (the last 25 years are shaded because of the end-of-horizon effect).
 
 ## Open points

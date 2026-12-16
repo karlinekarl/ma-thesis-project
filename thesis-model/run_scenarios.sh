@@ -7,6 +7,9 @@
 # Every run writes summary_<runid>.csv in $OUT; at the end all rows are collected in $OUT/all_runs.csv.
 # All runs: households choose savings (Euler), no climate policy (--nocarbon=1).
 
+# NOTE: this script uses --taxrec (neutral = every decile gets back the tax it paid), which was removed from model_cvk.gms when the payout of the government
+# budget was changed to the two-way split (--transfer, --recycle). It only runs with the model of commit 18e538f or earlier; its results are archived in scenario_runs/.
+
 set -u
 GAMS=/Library/Frameworks/GAMS.framework/Versions/Current/Resources/gams
 MODEL="$(cd "$(dirname "$0")" && pwd)/model_cvk.gms"
