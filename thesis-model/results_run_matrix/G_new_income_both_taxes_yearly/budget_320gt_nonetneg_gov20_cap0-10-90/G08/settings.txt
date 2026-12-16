@@ -1,0 +1,15 @@
+id=G08
+gov=20
+iota=0.8
+policy=on
+lever=kpath_lpath
+cdr=0
+budget_years=8
+budget_gt=320
+netneg=0
+budget_path=0
+ktax_max=1
+ktax_first=-1
+cap_shares=0,0.1,0.9
+emi_end=0
+options=--savings=euler --horizon=200 --labor_elas=50 --capskew=0 --gfloor=1 --borrow=0 --htm_n=0 --cap_d1=0 --cap_d2=0.1 --cap_d3=0.9 --gshare=20 --iota=0.8 --cdr=0 --netneg=0 --budget_path=0 --budget_years=8 --ktax=path --ltax=path
